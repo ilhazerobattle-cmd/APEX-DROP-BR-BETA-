@@ -295,7 +295,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     botHex: string,
     accentHex: string,
     textHex: string,
-    strokeHex: string
+    strokeHex: string,
+    subtitle = 'BARRICADA DE GELO TÁTICA'
   ): THREE.CanvasTexture => {
     const [bc, bctx] = makeCanvas(512, 256);
     const grad = bctx.createLinearGradient(0, 0, 512, 256);
@@ -360,7 +361,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
     bctx.font = '700 14px "Chakra Petch", sans-serif';
     bctx.fillStyle = accentHex;
-    bctx.fillText('BARRICADA DE GELO TÁTICA', 256, 198);
+    bctx.fillText(subtitle, 256, 198);
 
     const tex = finalizeTexture(bc, maxAnisotropy, 1, 1, true);
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -375,6 +376,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     obsidian_ice: makeBarricadeTexture('#c4b5fd', '#6d28d9', '#1e1b4b', '#ede9fe', '#f8fafc', '#312e81'),
     crystal_ice: makeBarricadeTexture('#a5f3fc', '#06b6d4', '#164e63', '#ecfeff', '#ffffff', '#083344'),
     ruptura_ice: makeBarricadeTexture('#e879f9', '#7e22ce', '#170f2e', '#f5d0fe', '#ffffff', '#3b0764'),
+    // Gelo Mestre (Passe Ruptura nível 15): cristal preto/vermelho com
+    // rachaduras de brasa e selo APEX DROP BR, como a referência do Gilberto.
+    mestre_ice: makeBarricadeTexture('#ef4444', '#991b1b', '#1a0505', '#fca5a5', '#ffffff', '#450a0a', 'GELO MESTRE'),
   };
 
   // Modelagem de gelo do Gilberto (2026-12-08): a imagem /apex-drop-ice.jpg
