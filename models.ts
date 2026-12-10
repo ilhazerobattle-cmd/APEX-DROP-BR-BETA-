@@ -789,8 +789,8 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
       let part = '';
       let cur: THREE.Object3D | null = o;
       while (cur) {
-        if (/^Rogue_/.test(cur.name)) {
-          part = cur.name;
+        if (/^(Rogue_|RogueHooded_)/.test(cur.name)) {
+          part = cur.name.replace(/^RogueHooded_/, 'Rogue_').replace(/^Rogue_Head$/, 'Rogue_Head_Hooded');
           break;
         }
         cur = cur.parent;
