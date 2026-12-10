@@ -756,6 +756,8 @@ function attachKenneyGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterA
 }
 
 export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterAppearance>): boolean {
+  // Temporário: o Rogue GLB está invisível no lobby; volta ao operador procedural normal.
+  return false;
   if (rig.glb) return false;
   // Personagem Kenney (masculino/feminino) tem prioridade quando carregado.
   if (kenneyReady) return attachKenneyGlb(rig, appearanceInput);
