@@ -346,6 +346,8 @@ export const SCOPES: Record<ScopeId, ScopeSpec> = {
 };
 
 export interface CharacterAppearance {
+  /** Corpo do personagem GLB (Kenney): masculino (padrão) ou feminino. */
+  characterSex?: 'male' | 'female';
   helmetStyle: HelmetStyle;
   helmetColor: string;
   visorColor: string;
