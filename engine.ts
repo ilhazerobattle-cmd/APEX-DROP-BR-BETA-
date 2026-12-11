@@ -932,10 +932,11 @@ export class BattleRoyaleEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Saturação estilo Free Fire (cores vivas): o filtro fixo saturate(0.86)
-    // do estilo Fortnite deixava o jogo apagado/"chato". A saturação agora é
-    // por qualidade em applyResolutionAndQuality (Ultra 1.16, Realista 1.14, Alto 1.12;
-    // Equilibrado/Leve sem filtro para não custar FPS no celular fraco).
+    // Saturação baixa estilo Free Fire (cores naturais): o Gilberto
+    // pediu para baixar — antes Alto/Realista/Ultra tinham filtro de
+    // cores vivas (1,12-1,16) e Leve/Equilibrado ficavam no neutro.
+    // Agora todos os degraus ficam abaixo do neutro, por qualidade em
+    // applyResolutionAndQuality (Leve 0,93 até Ultra 0,97).
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     // Sombras: PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF
@@ -2942,8 +2943,10 @@ export class BattleRoyaleEngine {
     }
 
     this.renderer.setSize(renderW, renderH, false);
-    // Saturação por degrau: Leve/Equilibrado sem filtro (não pagam o
-    // passe de tela cheia), Alto 1,12, Realista 1,14, Ultra 1,16.
+    // Saturação baixa estilo Free Fire em todos os degraus (cores
+    // naturais, abaixo do neutro): Leve 0,93 · Equilibrado 0,94 ·
+    // Alto 0,95 · Realista 0,96 · Ultra 0,97. Mesmo caminho no
+    // lobby e na partida.
     this.renderer.domElement.style.filter = this.isSoftwareGl
       ? ''
       : profile.saturation;

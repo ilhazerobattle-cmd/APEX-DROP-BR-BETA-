@@ -1,4 +1,26 @@
 ----------------------------------------------------------------
+SATURAÇÃO BAIXA ESTILO FREE FIRE (11/12/2026, pedido do Gilberto)
+----------------------------------------------------------------
+- PEDIDO: "Deixa a saturação baixa igual do free fire" — cores
+  naturais, sem o visual neon/vivo. Ele já tinha reclamado que a
+  saturação estava alta.
+- ANTES: Leve/Equilibrado no neutro (sem filtro), Alto 1,12,
+  Realista 1,14, Ultra 1,16 (filtro de "cores vivas").
+- AGORA (todos abaixo do neutro, lobby e partida): Leve 0,93 ·
+  Equilibrado 0,94 · Alto 0,95 · Realista 0,96 · Ultra 0,97.
+  A escada continua: Ultra/Realista mais bonitos por resolução,
+  sombra e reflexos — não mais por saturação. DPR/sombra/visão
+  não mudaram.
+- CUSTO: filtro CSS saturate() é uma matriz de cor simples na
+  composição; Leve/Equilibrado ganharam o filtro (antes não tinham)
+  para a cor baixar também no nível que ele joga no Moto G9.
+- TESTADO: build OK; tsc sem erros novos (só o pré-existente de
+  node); servidor local / 200, /health ok, /version 9c811dc140ae
+  (era 1d410acd284c); bundle só com os 5 valores novos.
+- FALTA: teste no celular do Gilberto — cor natural estilo Free
+  Fire, sem ficar apagado/cinza, e FPS do Equilibrado igual.
+
+----------------------------------------------------------------
 ESCADA DE GRÁFICOS OTIMIZADA (11/12/2026, pedido do Gilberto)
 ----------------------------------------------------------------
 - PEDIDO: baixo/médio podem ficar feios para rodar; normal bonito;

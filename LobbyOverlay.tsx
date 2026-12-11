@@ -591,7 +591,7 @@ export function LobbyOverlay({
         {manualPerfTier === null
           ? `Automático — detectado: ${PERF_TIERS[detectedPerfTier].label}. ${PERF_TIERS[perfTier].description}.`
           : quality === 'ultra'
-            ? 'Manual: Ultra. O mais bonito — nitidez máxima, sombras finas, visão longa e cores vivas, otimizado para o aparelho. Toque em Auto para voltar à detecção.'
+            ? 'Manual: Ultra. O mais bonito — nitidez máxima, sombras finas, visão longa e cores naturais, otimizado para o aparelho. Toque em Auto para voltar à detecção.'
             : quality === 'realistic'
               ? 'Manual: Realista. O mais bonito — reflexos PBR, oceano espelhado e sombras soft, otimizado para o aparelho. Toque em Auto para voltar à detecção.'
               : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}{' '}

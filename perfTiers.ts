@@ -56,7 +56,8 @@ export interface QualityGraphicsSpec {
   farPlane: number;
   /** Multiplicador da densidade da névoa. */
   fogDensityMul: number;
-  /** Filtro CSS de saturação. '' = sem filtro (não paga o passe). */
+  /** Filtro CSS de saturação baixa estilo Free Fire: cores naturais,
+   *  abaixo do neutro em todos os degraus (pedido do Gilberto). */
   saturation: string;
   anisotropy: number;
   constrainedAnisotropy: number;
@@ -115,7 +116,7 @@ export interface ResolvedGraphicsProfile {
 
 export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
   // LEVE (baixo) — pedido do Gilberto: pode ficar feio, o importante é
-  // rodar. DPR 0,46, sem sombra, sem filtro de cor, visão curta com
+  // rodar. DPR 0,46, sem sombra, saturação baixa, visão curta com
   // névoa, poucos props/loot/bots desenhados longe. A escala dinâmica
   // ainda pode baixar o DPR até ~0,30 sob carga.
   leve: {
@@ -140,7 +141,7 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     constrainedParticleScale: 0.15,
     farPlane: 320,
     fogDensityMul: 2.2,
-    saturation: '',
+    saturation: 'saturate(0.93)',
     anisotropy: 1,
     constrainedAnisotropy: 1,
     propCullDistance: 32,
@@ -158,8 +159,8 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
   },
   // EQUILIBRADO (médio) — também é nível de desempenho: pode ser menos
   // bonito que o Alto. No Moto G9: DPR 0,68, sombra pequena 768 PCF
-  // atualizando devagar, sem filtro CSS de saturação (passe de tela
-  // cheia caro no Android) e culling mais cedo. Continua visivelmente
+  // atualizando devagar, saturação baixa estilo Free Fire e
+  // culling mais cedo. Continua visivelmente
   // acima do Leve (mais resolução, sombra, visão e objetos).
   medio: {
     tier: 'medio',
@@ -183,7 +184,7 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     constrainedParticleScale: 0.45,
     farPlane: 560,
     fogDensityMul: 1.18,
-    saturation: '',
+    saturation: 'saturate(0.94)',
     anisotropy: 1,
     constrainedAnisotropy: 1,
     propCullDistance: 55,
@@ -200,13 +201,13 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     emergencyFps: 20,
   },
   // ALTO (máximo) — bonito e otimizado: DPR alto, sombra 2048
-  // PCFSoft, cores vivas e visão longa. No celular intermediário o
+  // PCFSoft, cores naturais e visão longa. No celular intermediário o
   // DPR cai para 1,12 e props/loot muito longe somem (são minúsculos
   // na tela), sem perder o visual do nível.
   alto: {
     tier: 'alto',
     label: 'Alto',
-    description: 'Bonito · sombras 2048 · cores vivas · otimizado',
+    description: 'Bonito · sombras 2048 · cores naturais · otimizado',
     quality: 'high',
     matchDpr: 1.215,
     lobbyDpr: 1.35,
@@ -225,7 +226,7 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     constrainedParticleScale: 0.85,
     farPlane: 650,
     fogDensityMul: 1.0,
-    saturation: 'saturate(1.12)',
+    saturation: 'saturate(0.95)',
     anisotropy: 4,
     constrainedAnisotropy: 4,
     propCullDistance: 170,
@@ -251,7 +252,7 @@ export const PERF_TIER_ORDER: PerfTier[] = ['leve', 'medio', 'alto'];
  * intermediário (Moto G9) usa o perfil constrained: DPR 1,42 (ainda
  * ~61% mais pixels que o Alto do mesmo aparelho), sombra 2560 numa
  * câmera mais apertada (texel ~36% mais fino que o Alto), visão 800 m,
- * saturação 1,16 e partículas acima do Alto — mais bonito que o Alto,
+ * saturação baixa (0,97) e partículas acima do Alto — mais bonito que o Alto,
  * sem os 1,15 milhão de pixels + MSAA que travavam o Adreno 610.
  */
 export const ULTRA_GRAPHICS: QualityGraphicsSpec & {
@@ -275,7 +276,7 @@ export const ULTRA_GRAPHICS: QualityGraphicsSpec & {
   constrainedParticleScale: 1.1,
   farPlane: 800,
   fogDensityMul: 0.82,
-  saturation: 'saturate(1.16)',
+  saturation: 'saturate(0.97)',
   anisotropy: 8,
   constrainedAnisotropy: 4,
   propCullDistance: Infinity,
@@ -321,7 +322,7 @@ export const REALISTIC_GRAPHICS: QualityGraphicsSpec & {
   constrainedParticleScale: 0.95,
   farPlane: 760,
   fogDensityMul: 0.95,
-  saturation: 'saturate(1.14)',
+  saturation: 'saturate(0.96)',
   anisotropy: 8,
   constrainedAnisotropy: 4,
   propCullDistance: Infinity,
@@ -426,7 +427,7 @@ export const GRAPHICS_QUALITY_OPTIONS: {
     value: 'ultra',
     label: 'Ultra',
     description:
-      'Mais bonito: nitidez máxima, sombras finas, visão longa e cores vivas · otimizado p/ celular',
+      'Mais bonito: nitidez máxima, sombras finas, visão longa e cores naturais · otimizado p/ celular',
   },
   {
     value: 'realistic',

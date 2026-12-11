@@ -1,3 +1,34 @@
+SATURAÇÃO BAIXA ESTILO FREE FIRE (11/12/2026)
+=========================================================
+Suba ESTES 3 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 9c811dc140ae
+(era 1d410acd284c). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- SATURAÇÃO BAIXA EM TODOS OS NÍVEIS (lobby e partida): Leve
+  0,93 · Equilibrado 0,94 · Alto 0,95 · Realista 0,96 · Ultra
+  0,97. Antes: Leve/Equilibrado neutros, Alto 1,12, Realista
+  1,14, Ultra 1,16 ("cores vivas"). Agora cor natural estilo
+  Free Fire; Ultra/Realista continuam os mais bonitos por
+  resolução/sombra/reflexos. DPR/sombra/visão intactos.
+
+O QUE FOI TESTADO:
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor local: / 200, /health ok, /version 9c811dc140ae,
+  GLBs 200 com tamanhos exatos.
+- Bundle conferido: só saturate(0.93..0.97), sem os valores
+  antigos 1,12/1,14/1,16.
+
+ARQUIVOS DESTE PACOTE (5):
+- perfTiers.ts
+- engine.ts
+- LobbyOverlay.tsx
+- LEIA-ME.txt
+- LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt
+
+=========================================================
 ESCADA DE GRÁFICOS OTIMIZADA (11/12/2026)
 =========================================================
 Suba ESTES 3 arquivos (+ LEIA-ME.txt e esta lista), separados,
