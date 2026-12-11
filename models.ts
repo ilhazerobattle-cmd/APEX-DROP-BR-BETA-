@@ -247,7 +247,8 @@ const ROGUE_SCALE = 0.85;
 // Modelos 3D de personagem do GitHub (2026-12-09, designs implantados) —
 // KayKit/MakeHuman são CC0 1.0 (domínio público, sem atribuição); os
 // vinish.dev (2026-12-10) são CC BY 4.0 (crédito no rodapé do lobby):
-//  - 'rogue' (personagem dos bots; foi o padrão até 09/12/2026):
+//  - 'rogue' (personagem dos bots até 10/12/2026; fora do Operador e
+//    dos bots desde 11/12/2026 — pedido do Gilberto, só os 3 humanos):
 //    Rogue_Hooded.glb, KayKit Character Pack Adventures
 //    (KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0), 3,6 MB,
 //    41 ossos Rig_Medium, ~76 animações, escala 0,85 (~1,91 m).
@@ -956,15 +957,16 @@ function isInside(obj: THREE.Object3D, ancestor: THREE.Object3D): boolean {
 }
 
 export function attachCharacterGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterAppearance>): boolean {
-  const id: CharacterGlbId = appearanceInput?.characterGlb ?? 'rogue';
+  const id: CharacterGlbId = appearanceInput?.characterGlb ?? 'paratrooper';
   const tpl = characterTemplates.get(id);
   if (!tpl || rig.glb) return false;
   const def = tpl.def;
   const weaponScale = 1 / def.scale;
-  // Personagem Mestre (Passe Ruptura nível 30): só o Rogue tem o visual
-  // Mestre (ceifador de capuz) — os outros personagens ficam com o visual
-  // próprio do modelo.
-  const isMestre = id === 'rogue' && appearanceInput?.outfitTheme === 'mestre';
+  // Personagem Mestre (Passe Ruptura nível 30): desde 11/12/2026 o
+  // visual Mestre vale para qualquer personagem — o Rogue (ceifador de
+  // capuz com caveira/coroa) saiu do Operador, então o humano escolhido
+  // ganha o emblema Mestre no peito + botas pretas de sola vermelha.
+  const isMestre = appearanceInput?.outfitTheme === 'mestre';
   const clone = SkeletonUtils.clone(tpl.scene) as THREE.Group;
   clone.userData.glbClone = true;
   clone.scale.setScalar(def.scale);
@@ -1070,11 +1072,12 @@ export function attachCharacterGlb(rig: CharacterRig, appearanceInput?: Partial<
   // Acessórios do operador da referência (2026-12-09): boné preto de
   // costas, máscara preta, emblema de paraquedas verde no peito e tênis
   // brancos com detalhe verde. Presos aos ossos, seguem as animações.
-  // Mestre (Passe nível 30): caveira com olhos vermelhos brilhantes,
-  // coroa vermelha no capuz, emblema APEX DROP BR no peito e botas
-  // pretas com sola vermelha — como a referência do Gilberto.
-  // SÓ no Rogue: Bárbaro/Mago têm o próprio chapéu e o Humano tem rosto
-  // real + terno — acessórios de caixa neles ficariam errados.
+  // Mestre (Passe nível 30): no Rogue (legado — fora do Operador desde
+  // 11/12/2026) é caveira com olhos vermelhos brilhantes, coroa
+  // vermelha no capuz, emblema APEX DROP BR no peito e botas pretas
+  // com sola vermelha; no humano realista é só o emblema no peito +
+  // as botas — sem caveira/coroa, porque o humano tem rosto real.
+  // Boné/máscara/tênis são SÓ do Rogue.
   if (id === 'rogue' && isMestre) {
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.85 });
     const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5, emissive: 0x991b1b, emissiveIntensity: 0.55 });
@@ -1104,6 +1107,31 @@ export function attachCharacterGlb(rig: CharacterRig, appearanceInput?: Partial<
       crown.position.set(0, 0.26, 0.02);
       b.head.add(skull, eyeL, eyeR, crown);
     }
+    if (b.chest) {
+      const emblem = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.3, 0.3),
+        new THREE.MeshBasicMaterial({ map: makeMestreEmblemTexture(), transparent: true })
+      );
+      emblem.position.set(0, 0.06, 0.24);
+      b.chest.add(emblem);
+    }
+    // Botas pretas com sola vermelha.
+    for (const foot of [bones.footL, bones.footR]) {
+      if (!foot) continue;
+      const boot = new THREE.Group();
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.05, 0.32), redMat);
+      sole.position.set(0, -0.1, 0.05);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.09, 0.28), darkMat);
+      upper.position.set(0, -0.045, 0.04);
+      boot.add(sole, upper);
+      foot.add(boot);
+    }
+  } else if (isMestre) {
+    // Mestre num humano realista (Paraquedista/Médica/Soldado de
+    // Infantaria, 2026-12-11): emblema Mestre no peito + botas pretas
+    // de sola vermelha. Sem caveira/coroa — o humano tem rosto real.
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.85 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5, emissive: 0x991b1b, emissiveIntensity: 0.55 });
     if (b.chest) {
       const emblem = new THREE.Mesh(
         new THREE.PlaneGeometry(0.3, 0.3),

@@ -189,16 +189,15 @@ export const PASS_COSMETICS: PassCosmeticEntry[] = [
     id: 'personagem_mestre',
     name: 'Personagem Mestre',
     category: 'roupas',
-    description: 'Ceifador de capuz preto e vermelho: caveira com olhos brilhantes, coroa e emblema APEX DROP BR. Recompensa final do passe.',
+    description: 'Visual Mestre no seu personagem: emblema APEX DROP BR no peito, botas pretas de sola vermelha e traje preto e vermelho. Recompensa final do passe.',
     previewHex: '#1a0505',
     accentHex: '#ef4444',
     patch: {
-      // O visual Mestre (Ceifador) só existe no Rogue (models.ts:
-      // isMestre = id === 'rogue' && outfitTheme === 'mestre') — por
-      // isso vestir o Mestre também troca o personagem para o Rogue,
-      // senão o prêmio do Passe nível 30 não apareceria com o novo
-      // padrão (Paraquedista).
-      characterGlb: 'rogue',
+      // 2026-12-11: o Mestre NÃO troca mais o personagem para o Rogue
+      // (removido do Operador) — o visual Mestre (models.ts:
+      // outfitTheme === 'mestre') agora veste o humano escolhido no
+      // Operador: emblema Mestre no peito + botas pretas de sola
+      // vermelha. Sem caveira/coroa: o humano tem rosto real.
       outfitTheme: 'mestre',
       helmetStyle: 'comms_cap',
       helmetColor: '#1a0505',

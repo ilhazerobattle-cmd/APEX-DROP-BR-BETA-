@@ -262,7 +262,9 @@ export type BarricadeSkinId =
 // Skin de paraquedas (Passe Ruptura: Paraquedas Mestre, nível 25).
 export type ParachuteSkinId = 'classic' | 'mestre';
 // Tema do personagem (Passe Ruptura: Personagem Mestre, nível 30) —
-// 'mestre' veste o Rogue de ceifador preto/vermelho com caveira e coroa.
+// 'mestre' aplica o visual Mestre (emblema APEX DROP BR no peito +
+// botas pretas de sola vermelha) no personagem humano escolhido —
+// desde 11/12/2026 NÃO troca mais para o Rogue (removido do Operador).
 export type OutfitTheme = 'default' | 'mestre';
 export type VictoryEmoteId = 'champion' | 'dance' | 'salute';
 export type ScopeId =
@@ -464,16 +466,33 @@ export interface CharacterAppearance {
    *  licença): 'paratrooper' = Paraquedista vinish (PADRÃO desde
    *  10/12/2026, escolha do Gilberto na prévia); 'medic' = Médica de
    *  Combate vinish; 'infantry' = Soldado de Infantaria vinish
-   *  (enviado pelo Gilberto em 10/12/2026); 'human' = humano realista
-   *  MakeHuman (vsim, homem de terno tático preto); 'rogue' = Rogue
-   *  de capuz KayKit; 'barbarian' = Bárbaro KayKit; 'mage' = Mago
-   *  KayKit. Opcional: saves antigos sem o campo caem no padrão
-   *  (Paraquedista). Bots sempre usam 'rogue'. */
+   *  (enviado pelo Gilberto em 10/12/2026). Desde 11/12/2026 SÓ
+   *  esses 3 podem ser escolhidos no Operador (pedido do Gilberto):
+   *  'human' (Soldado Mixamo), 'rogue' (Rogue de capuz KayKit),
+   *  'barbarian' (Bárbaro KayKit) e 'mage' (Mago KayKit) saíram da
+   *  lista — os ids continuam no tipo/registro por compatibilidade,
+   *  mas ninguém mais usa. Opcional: saves antigos sem o campo caem
+   *  no padrão (Paraquedista). Bots usam um dos 3 humanos. */
   characterGlb?: CharacterGlbId;
 }
 
 /** IDs dos modelos 3D de personagem (ver models.ts para fonte/licença). */
 export type CharacterGlbId = 'rogue' | 'barbarian' | 'mage' | 'human' | 'paratrooper' | 'medic' | 'infantry';
+
+/** Personagens que o jogador pode escolher no Operador (2026-12-11,
+ *  pedido do Gilberto): só os 3 humanos realistas. Rogue, Soldado
+ *  (Mixamo), Bárbaro e Mago saíram da lista — os arquivos GLB deles
+ *  continuam no jogo, mas ninguém mais usa. */
+export const PLAYABLE_CHARACTER_GLBS: readonly CharacterGlbId[] = [
+  'paratrooper',
+  'medic',
+  'infantry',
+] as const;
+
+/** Migra uma seleção salva: id removido (ou ausente) vira Paraquedista. */
+export function normalizeCharacterGlb(id?: CharacterGlbId | null): CharacterGlbId {
+  return id === 'paratrooper' || id === 'medic' || id === 'infantry' ? id : 'paratrooper';
+}
 
 export const DEFAULT_APPEARANCE: CharacterAppearance = {
   // Operador padrão escuro (2026-12-09, referência do Gilberto): moletom

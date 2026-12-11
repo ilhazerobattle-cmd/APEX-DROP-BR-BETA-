@@ -592,18 +592,18 @@ export function LobbyOverlay({
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex flex-col gap-2 sm:gap-3 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-8 bg-gradient-to-b from-[#05090f]/70 via-[#05090f]/10 to-[#05090f]/60 lg:bg-gradient-to-r lg:from-[#05090f]/80 lg:via-[#05090f]/20 lg:to-[#05090f]/55">
       {/* Aviso se o personagem novo não carregou (ex.: o arquivo
-          public/rogue-hooded.glb não foi subido no GitHub). Faixa fina,
-          uma linha, com X para fechar na sessão — antes era uma banda
-          vermelha grande dominando o topo. NÃO remover: o GLB continua
-          faltando no GitHub e o Gilberto precisa saber. O arquivo muda
-          conforme o personagem escolhido no Operador. */}
+          public/char-paratrooper.glb não foi subido no GitHub). Faixa
+          fina, uma linha, com X para fechar na sessão — antes era uma
+          banda vermelha grande dominando o topo. NÃO remover: o GLB
+          continua faltando no GitHub e o Gilberto precisa saber. O
+          arquivo muda conforme o personagem escolhido no Operador. */}
       {characterGlbFailed && !rogueBannerDismissed && (
         <div className="pointer-events-auto z-40 flex shrink-0 items-center gap-2 rounded-lg border border-rose-400/60 bg-rose-950/90 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-rose-100 shadow-xl">
           <span
             className="min-w-0 flex-1 truncate"
-            title={`Personagem novo não carregou — suba o arquivo public/${(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'char-paratrooper.glb' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'char-medic.glb' : (appearance.characterGlb ?? 'paratrooper') === 'infantry' ? 'char-infantry.glb' : (appearance.characterGlb ?? 'paratrooper') === 'human' ? 'char-human.glb' : (appearance.characterGlb ?? 'paratrooper') === 'barbarian' ? 'char-barbarian.glb' : (appearance.characterGlb ?? 'paratrooper') === 'mage' ? 'char-mage.glb' : 'rogue-hooded.glb'} no GitHub e faça Manual Deploy. Sem ele, o personagem antigo aparece.`}
+            title={`Personagem novo não carregou — suba o arquivo public/${(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'char-paratrooper.glb' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'char-medic.glb' : 'char-infantry.glb'} no GitHub e faça Manual Deploy. Sem ele, o personagem antigo aparece.`}
           >
-            ⚠ {(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'Paraquedista' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'Médica de Combate' : (appearance.characterGlb ?? 'paratrooper') === 'infantry' ? 'Soldado de Infantaria' : (appearance.characterGlb ?? 'paratrooper') === 'human' ? 'Soldado' : (appearance.characterGlb ?? 'paratrooper') === 'barbarian' ? 'Bárbaro' : (appearance.characterGlb ?? 'paratrooper') === 'mage' ? 'Mago' : 'Rogue'} não carregou — suba public/{(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'char-paratrooper.glb' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'char-medic.glb' : (appearance.characterGlb ?? 'paratrooper') === 'infantry' ? 'char-infantry.glb' : (appearance.characterGlb ?? 'paratrooper') === 'human' ? 'char-human.glb' : (appearance.characterGlb ?? 'paratrooper') === 'barbarian' ? 'char-barbarian.glb' : (appearance.characterGlb ?? 'paratrooper') === 'mage' ? 'char-mage.glb' : 'rogue-hooded.glb'} no GitHub e faça Manual Deploy.
+            ⚠ {(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'Paraquedista' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'Médica de Combate' : 'Soldado de Infantaria'} não carregou — suba public/{(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'char-paratrooper.glb' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'char-medic.glb' : 'char-infantry.glb'} no GitHub e faça Manual Deploy.
           </span>
           <button
             type="button"
@@ -1844,10 +1844,10 @@ export function LobbyOverlay({
                         prévia), Médica de Combate é a segunda opção e
                         Soldado de Infantaria é a terceira (arquivo
                         enviado pelo Gilberto em 10/12/2026).
-                        "Soldado" é o humano REALISTA (MakeHuman, vsim).
-                        Rogue/Bárbaro/Mago são do pack KayKit (o Rogue
-                        é o personagem dos bots) — ficam só como opções
-                        extras. */}
+                        2026-12-11, pedido do Gilberto: SÓ esses 3
+                        humanos realistas no Operador. Rogue, Soldado
+                        (Mixamo), Bárbaro e Mago saíram da lista — os
+                        bots também usam só os 3 humanos agora. */}
                     <div className="mb-3">
                       <label className="block text-[11px] font-medium text-slate-300 mb-1.5">
                         Personagem
@@ -1858,10 +1858,6 @@ export function LobbyOverlay({
                             { id: 'paratrooper', name: 'Paraquedista', desc: 'Padrão · paraquedas' },
                             { id: 'medic', name: 'Médica de Combate', desc: 'Humana realista' },
                             { id: 'infantry', name: 'Soldado de Infantaria', desc: 'Humano realista · vinish' },
-                            { id: 'rogue', name: 'Rogue', desc: 'Capuz · bots' },
-                            { id: 'human', name: 'Soldado', desc: 'Humano realista' },
-                            { id: 'barbarian', name: 'Bárbaro', desc: 'Guerreiro · KayKit' },
-                            { id: 'mage', name: 'Mago', desc: 'Mago · KayKit' },
                           ] as { id: CharacterGlbId; name: string; desc: string }[]
                         ).map((c) => {
                           const active = (appearance.characterGlb ?? 'paratrooper') === c.id;
@@ -2091,7 +2087,7 @@ export function LobbyOverlay({
                       <div className="flex items-center justify-between gap-2 rounded-xl border border-red-400/50 bg-gradient-to-r from-[#1a0505] to-[#450a0a] px-3 py-2">
                         <div className="min-w-0">
                           <div className="text-xs font-black text-red-100">Personagem Mestre</div>
-                          <div className="truncate text-[10px] text-red-300/80">Ceifador do Passe · Nv. 30</div>
+                          <div className="truncate text-[10px] text-red-300/80">Visual Mestre · Nv. 30</div>
                         </div>
                         <button
                           type="button"

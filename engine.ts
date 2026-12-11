@@ -3,6 +3,7 @@ import {
   DEFAULT_APPEARANCE,
   EVO_SHIELD_TIERS,
   MSI5_RESOLUTIONS,
+  normalizeCharacterGlb,
   SCOPES,
   SCOPE_ORDER,
   WEAPONS,
@@ -70,12 +71,9 @@ import {
   disposeVehicleRig,
   isCharacterGlbFailed,
   isCharacterGlbReady,
-  isRogueGlbFailed,
-  isRogueGlbReady,
   loadCharacterGlb,
   loadHumanAnims,
   isHumanAnimsReady,
-  loadRogueGlb,
   isAirplaneGlbReady,
   loadAirplaneGlb,
   loadVehicleGlbs,
@@ -993,27 +991,14 @@ export class BattleRoyaleEngine {
     this.scene.add(this.lobbyVehicle.group);
     this.rebuildLobbyRig();
 
-    // Personagem GLB do GitHub (Rogue_Hooded.glb, KayKit CC0) e veículos GLB
+    // Personagens GLB do GitHub (vinish.dev, CC BY 4.0) e veículos GLB
     // (Kenney CC0): carregam em segundo plano e, quando prontos, trocam
     // todos os rigs para os modelos novos. Se falharem, o jogo segue com
     // os modelos procedurais — sem travar nada.
-    // O Rogue SÓ aparece se o arquivo /rogue-hooded.glb estiver no GitHub:
-    // sem ele (404) o jogo cai no personagem procedural antigo — e agora a
-    // falha é ALTA: models.ts marca isRogueGlbFailed() e o lobby mostra um
-    // aviso na tela. Por isso há uma 2ª tentativa 6 s depois (caso o
-    // upload/deploy ainda estivesse propagando quando o jogo abriu).
+    // 2026-12-11: o Rogue NÃO carrega mais no arranque — saiu do
+    // Operador e dos bots (só os 3 humanos). Isso também tira 3,6 MB
+    // da rajada de GLBs do início (menos risco de travar no celular).
     // O pushHud(true) depois de cada tentativa atualiza o aviso do lobby.
-    loadRogueGlb().then(() => {
-      this.upgradeRigsToGlb();
-      this.pushHud(true);
-    });
-    setTimeout(() => {
-      if (!isRogueGlbReady())
-        loadRogueGlb().then(() => {
-          this.upgradeRigsToGlb();
-          this.pushHud(true);
-        });
-    }, 6000);
     // Paraquedista (padrão) e Médica de Combate (vinish.dev, CC BY 4.0):
     // carregam em segundo plano no arranque para o lobby mostrar o
     // Paraquedista de imediato; 2ª tentativa 6 s depois, igual ao Rogue.
@@ -2965,8 +2950,9 @@ export class BattleRoyaleEngine {
     for (const p of this.latestSnapshot.players) {
       const old = this.playerRigs.get(p.id);
       if (!old || old.glb) continue;
-      // Bots usam Rogue; o jogador usa o personagem escolhido no Operador.
-      if (!isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')) continue;
+      // Bots usam um dos 3 humanos realistas (o servidor sorteia); o
+      // jogador usa o personagem escolhido no Operador.
+      if (!isCharacterGlbReady(p.appearance?.characterGlb ?? 'paratrooper')) continue;
       // Cria o rig novo ANTES de remover o velho (2026-12-11): se a
       // montagem falhar, o jogador fica com o procedural em vez de sumir
       // da partida — era assim que ele ficava invisível quando o attach
@@ -3034,15 +3020,17 @@ export class BattleRoyaleEngine {
   }
 
   public setCharacterAppearance(appearance: CharacterAppearance): void {
-    this.lobbyAppearance = { ...appearance };
+    // Migração (2026-12-11): seleção salva de um personagem removido
+    // (Rogue/Soldado/Bárbaro/Mago) vira Paraquedista.
+    this.lobbyAppearance = { ...appearance, characterGlb: normalizeCharacterGlb(appearance.characterGlb) };
     if (appearance.scopeId) {
       this.activeScope = appearance.scopeId;
     }
-    // Personagem novo (Paraquedista/Médica/Humano/Bárbaro/Mago): carrega
-    // o GLB dele e refaz o rig do lobby quando chegar — sem travar nada
-    // se falhar. O Rogue já carrega no arranque (ver o preload acima).
-    const charId = appearance.characterGlb ?? 'paratrooper';
-    if (charId !== 'rogue' && !isCharacterGlbReady(charId)) {
+    // Personagem novo (Paraquedista/Médica/Soldado de Infantaria):
+    // carrega o GLB dele e refaz o rig do lobby quando chegar — sem
+    // travar nada se falhar.
+    const charId = this.lobbyAppearance.characterGlb ?? 'paratrooper';
+    if (!isCharacterGlbReady(charId)) {
       loadCharacterGlb(charId).then(() => {
         if ((this.lobbyAppearance.characterGlb ?? 'paratrooper') === charId) {
           this.rebuildLobbyRig();
@@ -4129,7 +4117,7 @@ export class BattleRoyaleEngine {
         // Se o GLB falhar ao montar, cai para o procedural — o jogador
         // nunca fica sem rig (2026-12-11: sem isso, uma exceção aqui
         // abortava o sync inteiro e o jogador ficava invisível na partida).
-        if (isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')) {
+        if (isCharacterGlbReady(p.appearance?.characterGlb ?? 'paratrooper')) {
           try {
             rig = createGlbCharacterModel(
               p.name,
@@ -6712,7 +6700,7 @@ export class BattleRoyaleEngine {
       connected: Boolean(this.ws && this.ws.readyState === WebSocket.OPEN),
       inLobby: this.inLobby,
       characterGlbFailed:
-        isRogueGlbFailed() || isCharacterGlbFailed(this.lobbyAppearance.characterGlb ?? 'paratrooper'),
+        isCharacterGlbFailed(this.lobbyAppearance.characterGlb ?? 'paratrooper'),
       pointerLocked: this.pointerLocked,
       playerId: this.localId,
       playerName: me?.name ?? '',

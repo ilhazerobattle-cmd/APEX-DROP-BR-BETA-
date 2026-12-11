@@ -1,10 +1,30 @@
 ----------------------------------------------------------------
+SÓ 3 PERSONAGENS NO OPERADOR (11/12/2026, pedido do Gilberto)
+----------------------------------------------------------------
+- No Operador ficam SÓ os 3 humanos realistas: Paraquedista (padrão),
+  Médica de Combate e Soldado de Infantaria. Rogue, Soldado (Mixamo),
+  Bárbaro e Mago SAÍRAM da lista — os arquivos GLB deles continuam no
+  GitHub, mas ninguém mais usa (nem jogador, nem bot).
+- Os BOTS agora são um dos 3 humanos, sorteado em cada partida
+  (server.js). Antes todos os bots eram Rogue.
+- Personagem Mestre (Passe nível 30): NÃO troca mais para o Rogue.
+  Vestir o Mestre agora aplica o visual Mestre no humano escolhido:
+  emblema APEX DROP BR no peito + botas pretas de sola vermelha.
+  Sem caveira/coroa — o humano tem rosto real.
+- O Rogue também NÃO carrega mais no arranque (menos 3,6 MB na
+  rajada de GLBs do início). Seleção salva de um personagem removido
+  vira Paraquedista sozinha (migração em protocol.ts, App.tsx,
+  engine.ts e server.js).
+- Arquivos alterados: LobbyOverlay.tsx, battlePass.ts, models.ts,
+  engine.ts, protocol.ts, App.tsx, server.js.
+
+----------------------------------------------------------------
 SOLDADO DE INFANTARIA + BASE AÉREA + QUEDA NA TERRA (10/12/2026)
 ----------------------------------------------------------------
 - SOLDADO DE INFANTARIA é a TERCEIRA opção no Operador (arquivo enviado
   pelo Gilberto). Paraquedista continua o PADRÃO; Médica de Combate é a
-  segunda opção. Rogue, Soldado (humano), Bárbaro e Mago continuam como
-  opções; os bots continuam de Rogue.
+  segunda opção. (11/12/2026: Rogue, Soldado, Bárbaro e Mago saíram do
+  Operador — ver o topo deste LEIA-ME; os bots agora são os 3 humanos.)
 - Fonte: vinish.dev — "Free Soldier 3D Models",
   https://vinish.dev/free-3d-models/soldiers
   (infantry-soldier.glb). Licença CC BY 4.0 — exige crédito ao autor,
@@ -50,8 +70,8 @@ PARAQUEDISTA (PADRÃO) + MÉDICA DE COMBATE — VINESH.DEV, CC BY 4.0
 (10/12/2026, escolha do Gilberto na página de prévia)
 ----------------------------------------------------------------
 - PARAQUEDISTA é o personagem PADRÃO novo; MÉDICA DE COMBATE é a
-  segunda opção no Operador. Rogue, Soldado (humano), Bárbaro e Mago
-  continuam como opções; os bots continuam de Rogue.
+  segunda opção no Operador. (11/12/2026: Rogue, Soldado, Bárbaro e
+  Mago saíram do Operador — ver o topo deste LEIA-ME.)
 - Fonte: vinish.dev — "Free Soldier 3D Models",
   https://vinish.dev/free-3d-models/soldiers
   (paratrooper.glb e combat-medic.glb). Licença CC BY 4.0 — exige
@@ -68,9 +88,9 @@ PARAQUEDISTA (PADRÃO) + MÉDICA DE COMBATE — VINESH.DEV, CC BY 4.0
   verificado). Mira/agachar/atirar/pular/paraquedas são procedurais
   (models.ts, kind 'vinish'); mirar/atirar/agachar/morrer com clip de
   verdade entram depois via Mixamo, como já combinado com o Gilberto.
-- Personagem Mestre (Passe nível 30): o visual Ceifador só existe no
-  Rogue — vestir o Mestre agora também troca o personagem para o
-  Rogue (battlePass.ts), senão o prêmio não apareceria.
+- Personagem Mestre (Passe nível 30): desde 11/12/2026 o visual
+  Mestre veste o humano escolhido (emblema no peito + botas) — não
+  troca mais para o Rogue (ver o topo deste LEIA-ME).
 - Se o GLB do Paraquedista/Médica faltar, o jogo mostra o aviso
   vermelho no lobby com o nome do arquivo (mesmo padrão do Rogue).
 
@@ -138,7 +158,8 @@ ANIMAÇÕES REALISTAS DO HUMANO (09/12/2026)
   MakeHuman/MPFB 2, CC0 — homem de 1,99 m, pele/rosto realista, terno
   tático preto pintado na textura), Bárbaro e Mago (KayKit Character
   Pack Adventures, CC0, ESTILIZADOS low-poly — NÃO são os humanos
-  novos, só opções extras). O Rogue continua como personagem dos bots.
+  novos, só opções extras). (11/12/2026: Soldado, Bárbaro, Mago e
+  Rogue saíram do Operador e dos bots — ver o topo deste LEIA-ME.)
   Se o arquivo do personagem escolhido faltar, o jogo usa
   o personagem antigo e o lobby avisa qual arquivo falta.
 - ANIMAÇÕES REALISTAS DO HUMANO (Mixamo, Adobe — dataset

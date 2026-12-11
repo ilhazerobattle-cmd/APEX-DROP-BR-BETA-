@@ -138,6 +138,9 @@ const DEFAULT_APPEARANCE = {
   vestColor: '#c4832b', gloveColor: '#c87d2e', backpackStyle: 'assault',
   holsters: true, weaponFinish: 'classic', previewWeapon: 'm416',
   barricadeSkin: 'apex_ice', scopeId: 'red_dot',
+  // 2026-12-11: personagem padrão é o Paraquedista (humano realista);
+  // Rogue/Soldado/Bárbaro/Mago saíram do jogo.
+  characterGlb: 'paratrooper',
 };
 const BOT_NAMES = ['Viper_BR', 'Shadow_FF', 'Ghost_07', 'Falcao_BR', 'Tigre_99', 'Lobo_Solitario', 'Capitao_BR', 'Sniper_X', 'Raptor_77', 'Ninja_BR', 'Touro_01', 'Fenix_22', 'Corvo_13', 'Jaguar_BR', 'Maverick_5', 'Onix_BR', 'Trovao_09', 'Puma_21', 'Cobra_31', 'Leao_08', 'Gaviao_17', 'Bison_03', 'Pantera_26', 'Tubarao_12', 'Escorpiao_6', 'Fera_44', 'Relampago_2', 'Condor_19', 'Lobo_28', 'Tigre_33'];
 const BOT_SUIT_COLORS = ['#3a4a3f', '#4a3a3a', '#333a4a', '#4a4433', '#37474f', '#5d4037'];
@@ -304,7 +307,7 @@ let seq = 0;
 const nextId = (p) => `${p}_${Date.now().toString(36)}_${(seq++).toString(36)}`;
 
 function makePlayer(id, name, isBot, x, z, appearance, mapId = 'ilha_aurora') {
-  return {
+  const p = {
     id, name, isBot, alive: true,
     x, y: groundHeightAt(x, z, mapId), z,
     yaw: rand(0, Math.PI * 2), pitch: 0, vx: 0, vz: 0,
@@ -327,6 +330,13 @@ function makePlayer(id, name, isBot, x, z, appearance, mapId = 'ilha_aurora') {
     teamId: null, dropPhase: 'landed',
     appearance: { ...DEFAULT_APPEARANCE, ...(appearance || {}) },
   };
+  // Migração (2026-12-11): seleção salva de um personagem removido
+  // (Rogue/Soldado/Bárbaro/Mago) vira Paraquedista. Os bots ganham o
+  // personagem sorteado na criação (ver abaixo, perto de BOT_SUIT_COLORS).
+  if (!['paratrooper', 'medic', 'infantry'].includes(p.appearance.characterGlb)) {
+    p.appearance.characterGlb = 'paratrooper';
+  }
+  return p;
 }
 
 // ---------------------------------------------------------------- partida
@@ -473,6 +483,9 @@ class Match {
       bot.landZ = landTarget.z;
       bot.appearance.suitColor = pick(BOT_SUIT_COLORS);
       bot.appearance.helmetColor = pick(BOT_SUIT_COLORS);
+      // 2026-12-11: bots usam só os 3 humanos realistas (sorteio) —
+      // Rogue/Soldado/Bárbaro/Mago saíram do jogo.
+      bot.appearance.characterGlb = pick(['paratrooper', 'medic', 'infantry']);
       // Bots já entram com colete/capacete fixo (simples, sem loot para bot).
       bot.vestLevel = Math.random() < 0.4 ? 0 : Math.random() < 0.6 ? 1 : Math.random() < 0.8 ? 2 : 3;
       bot.helmetLevel = Math.random() < 0.6 ? 0 : Math.random() < 0.65 ? 1 : Math.random() < 0.85 ? 2 : 3;

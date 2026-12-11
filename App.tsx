@@ -28,6 +28,7 @@ import {
 } from './engine.ts';
 import {
   DEFAULT_APPEARANCE,
+  normalizeCharacterGlb,
   type CharacterAppearance,
   type ControlScheme,
   type GraphicsQuality,
@@ -248,7 +249,12 @@ export default function App() {
       ? 'mobile'
       : 'emulator'
   );
-  const [appearance, setAppearance] = useState<CharacterAppearance>({ ...DEFAULT_APPEARANCE });
+  // Migração (2026-12-11): seleção salva de um personagem removido
+  // (Rogue/Soldado/Bárbaro/Mago) vira Paraquedista.
+  const [appearance, setAppearance] = useState<CharacterAppearance>(() => ({
+    ...DEFAULT_APPEARANCE,
+    characterGlb: normalizeCharacterGlb(DEFAULT_APPEARANCE.characterGlb),
+  }));
   const [storeProfile, setStoreProfile] = useState<PlayerStoreProfile>(() => loadStoreProfile());
   /** Resultado da última partida ranqueada (mostrado no lobby e na tela
    *  de vitória). null = nenhuma partida ranqueada desde que abriu. */
