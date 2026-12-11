@@ -582,7 +582,8 @@ export function LobbyOverlay({
       <div className="mt-1 text-[10px] leading-snug text-slate-400">
         {manualPerfTier === null
           ? `Automático — detectado: ${PERF_TIERS[detectedPerfTier].label}. ${PERF_TIERS[perfTier].description}.`
-          : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}
+          : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}{' '}
+        A escolha fica salva; o ajuste automático de FPS só atua durante a partida e não muda o nível escolhido.
       </div>
     </div>
   );

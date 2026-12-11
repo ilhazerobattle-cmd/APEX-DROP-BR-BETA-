@@ -710,11 +710,12 @@ export default function App() {
         }
       },
       // Auto-degrade de nível (perfTiers.ts): o engine avisa quando baixa
-      // o nível sozinho por FPS baixo; o lobby sincroniza SEM salvar como
-      // escolha manual (a manual continua valendo na próxima abertura).
-      (tier) => {
-        setQuality(PERF_TIERS[tier].quality);
-      },
+      // o nível EFETIVO por FPS baixo durante a partida. A escolha do
+      // jogador (estado `quality` + localStorage) NÃO é sobrescrita —
+      // antes este callback fazia setQuality(nível rebaixado) e o seletor
+      // do lobby "voltava pro normal" sozinho segundos depois do clique.
+      // O engine restaura a escolha ao voltar ao lobby / nova partida.
+      () => {},
       // Otimização (2026-12-09): qualidade inicial para o engine decidir
       // o MSAA na criação do renderer (Leve = sem MSAA). O useEffect roda
       // uma vez, então é o nível resolvido na abertura que vale aqui.

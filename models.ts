@@ -3450,16 +3450,30 @@ export function createBarricadeModel(
   group.rotation.y = b.yaw;
 
   const skinTex = textures.barricades[b.skin] || textures.barricades.apex_ice;
-  const tintMap: Record<BarricadeSkinId, number> = {
-    apex_ice: 0xbae6fd,
-    ruby_ice: 0xfecaca,
-    gold_ice: 0xfef08a,
-    obsidian_ice: 0xddd6fe,
+  // Redesenho do gelo (2026-12-11): bordas/crista com cor de cristal de
+  // verdade (antes um tom pastel lavado que apagava a silhueta). O Gelo
+  // Mestre fica quase preto com emissivo vermelho (brasa), não rosa claro.
+  const edgeColorMap: Record<BarricadeSkinId, number> = {
+    apex_ice: 0x8fd8ff,
+    ruby_ice: 0xfb8fa5,
+    gold_ice: 0xfbbf24,
+    obsidian_ice: 0xa78bfa,
     crystal_ice: 0x67e8f9,
-    ruptura_ice: 0xc084fc,
-    mestre_ice: 0xfca5a5,
+    ruptura_ice: 0xe879f9,
+    mestre_ice: 0x200505,
   };
-  const edgeTint = tintMap[b.skin] || 0xbae6fd;
+  const edgeEmissiveMap: Record<BarricadeSkinId, number> = {
+    apex_ice: 0x0284c7,
+    ruby_ice: 0xbe123c,
+    gold_ice: 0xb45309,
+    obsidian_ice: 0x6d28d9,
+    crystal_ice: 0x0891b2,
+    ruptura_ice: 0xa21caf,
+    mestre_ice: 0xdc2626,
+  };
+  const edgeColor = edgeColorMap[b.skin] ?? 0x8fd8ff;
+  const edgeEmissive = edgeEmissiveMap[b.skin] ?? 0x0284c7;
+  const isMestreIce = b.skin === 'mestre_ice';
 
   // Otimização (2026-12-09): a barricada tem tamanho FIXO no servidor
   // (width 3, height 2.2 — server.js deploy_barricade e bot), então TODAS
@@ -3475,21 +3489,22 @@ export function createBarricadeModel(
   const faceMat = new THREE.MeshStandardMaterial({
     map: skinTex,
     color: 0xffffff,
-    roughness: 0.12,
-    metalness: 0.08,
-    emissive: edgeTint,
-    emissiveIntensity: 0.05,
+    roughness: 0.16,
+    metalness: 0,
+    emissive: edgeEmissive,
+    emissiveIntensity: isMestreIce ? 0.05 : 0.03,
   });
 
   const crystalEdgeMat = sharedMat(
     `barricade:edge:${b.skin}`,
     () =>
       new THREE.MeshStandardMaterial({
-        color: edgeTint,
-        emissive: edgeTint,
-        emissiveIntensity: 0.22,
-        roughness: 0.14,
-        metalness: 0.25,
+        color: edgeColor,
+        emissive: edgeEmissive,
+        emissiveIntensity: isMestreIce ? 0.42 : 0.2,
+        roughness: 0.18,
+        metalness: 0.05,
+        flatShading: true,
       })
   );
 
@@ -3508,10 +3523,21 @@ export function createBarricadeModel(
   centerPanel.receiveShadow = true;
   group.add(centerPanel);
 
-  // Angled left & right wing ice shields wrapping forward slightly
+  // Asas anguladas. O UV da asa é recortado (uma vez, na geometria
+  // compartilhada) para a parte inferior/lateral do cristal: sem selo
+  // repetido nas asas e sem textura/material novos — o selo APEX DROP BR
+  // aparece uma única vez, no painel central.
   for (const side of [-1, 1]) {
     const wing = new THREE.Mesh(
-      sharedGeo('barricade:wing', () => new THREE.BoxGeometry(wingW, h * 0.92, thick * 0.92)),
+      sharedGeo('barricade:wing', () => {
+        const geo = new THREE.BoxGeometry(wingW, h * 0.92, thick * 0.92);
+        const uv = geo.attributes.uv;
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, 0.03 + uv.getX(i) * 0.35, uv.getY(i) * 0.72);
+        }
+        uv.needsUpdate = true;
+        return geo;
+      }),
       [crystalEdgeMat, crystalEdgeMat, crystalEdgeMat, crystalEdgeMat, faceMat, faceMat]
     );
     wing.position.set(side * (centerW * 0.5 + wingW * 0.42), h * 0.46, -0.2);
@@ -3521,43 +3547,40 @@ export function createBarricadeModel(
     group.add(wing);
   }
 
-  // Crista de cristal dentada no topo (estilo "Ice Crystal Cluster" CC0
-  // do 3DAssets.dev / "Crystal Pack" CC0 do iPoly3D): 7 prismas de alturas
-  // diferentes, padrão fixo — a parede lê como geleira, não como caixa.
-  // Sem castShadow nos prismas (são pequenos; a sombra da parede basta).
-  const crestGeos = [
-    sharedGeo('barricade:crestS', () => new THREE.ConeGeometry(0.16, 0.4, 6)),
-    sharedGeo('barricade:crestM', () => new THREE.ConeGeometry(0.2, 0.6, 6)),
-    sharedGeo('barricade:crestL', () => new THREE.ConeGeometry(0.24, 0.8, 6)),
-  ];
-  const crestHeights = [0.6, 0.8, 0.4, 0.8, 0.6, 0.4, 0.6];
-  const crestIdx = [1, 2, 0, 2, 1, 0, 1];
+  // Crista de cristal no topo: 7 lascas octaédricas alongadas (uma única
+  // geometria compartilhada, escala por lasca) com flatShading — lê como
+  // cristal quebrado, não como cones lisos. Sem castShadow (pequenas).
+  const shardGeo = sharedGeo(
+    'barricade:shard',
+    () => new THREE.OctahedronGeometry(0.2, 0)
+  );
+  const crestHeights = [0.62, 0.86, 0.44, 0.92, 0.66, 0.46, 0.7];
   for (let i = 0; i < 7; i++) {
-    const shard = new THREE.Mesh(crestGeos[crestIdx[i]], crystalEdgeMat);
-    shard.position.set(-1.2 + i * 0.4, h + crestHeights[i] / 2 - 0.08, 0);
-    shard.rotation.y = Math.PI * 0.25;
-    shard.rotation.z = (i % 2 === 0 ? -1 : 1) * 0.06;
+    const shard = new THREE.Mesh(shardGeo, crystalEdgeMat);
+    shard.scale.set(0.85, crestHeights[i] / 0.4, 0.58);
+    shard.position.set(-1.2 + i * 0.4, h + crestHeights[i] / 2 - 0.12, 0);
+    shard.rotation.y = 0.4 + (i % 3) * 0.35;
+    shard.rotation.z = (i % 2 === 0 ? -1 : 1) * 0.09;
     group.add(shard);
   }
 
-  // Espinhos laterais nas pontas das asas.
+  // Espinhos laterais nas pontas das asas (mesma lasca, inclinada).
   for (const side of [-1, 1]) {
-    const spike = new THREE.Mesh(
-      sharedGeo('barricade:spike', () => new THREE.ConeGeometry(0.14, 0.55, 6)),
-      crystalEdgeMat
-    );
-    spike.position.set(side * 1.38, h * 0.55, -0.28);
-    spike.rotation.z = side * -0.5;
-    spike.rotation.y = Math.PI * 0.25;
+    const spike = new THREE.Mesh(shardGeo, crystalEdgeMat);
+    spike.scale.set(0.62, 1.55, 0.5);
+    spike.position.set(side * 1.4, h * 0.56, -0.28);
+    spike.rotation.z = side * -0.62;
+    spike.rotation.y = 0.5;
     group.add(spike);
   }
 
-  // Blocos de gelo na base (pé de geleira).
-  const chunkGeo = sharedGeo('barricade:chunk', () => new THREE.ConeGeometry(0.3, 0.35, 4));
+  // Blocos de gelo na base (pé de geleira, meio enterrados).
   for (let i = 0; i < 3; i++) {
-    const chunk = new THREE.Mesh(chunkGeo, crystalEdgeMat);
-    chunk.position.set(-0.9 + i * 0.95, 0.16, 0.22);
-    chunk.rotation.y = Math.PI * 0.25 + i * 0.7;
+    const chunk = new THREE.Mesh(shardGeo, crystalEdgeMat);
+    chunk.scale.set(1.35, 0.72, 0.95);
+    chunk.position.set(-0.92 + i * 0.94, 0.1, 0.24);
+    chunk.rotation.y = 0.5 + i * 0.7;
+    chunk.rotation.z = (i - 1) * 0.14;
     group.add(chunk);
   }
 

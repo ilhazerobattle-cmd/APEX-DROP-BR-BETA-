@@ -1,3 +1,248 @@
+SELETOR DE GRÁFICOS DO LOBBY + GELO NOVO (11/12/2026)
+=========================================================
+Suba ESTES 5 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: f4224c2c0f27
+(era 7007851898f6). Zip completo: apex-drop-br-plano.zip —
+89 arquivos.
+
+O QUE MUDA:
+- BUG DO SELETOR CORRIGIDO: mudar a qualidade dos gráficos no
+  lobby agora PEGA e fica salva (inclusive ao reabrir o jogo).
+  Antes o ajuste automático rodava no lobby e voltava sozinho
+  para o Equilibrado ("normal") em poucos segundos. O ajuste
+  automático agora só atua dentro da partida; se ele rebaixar
+  na partida, voltar ao lobby restaura a sua escolha.
+- LOBBY MAIS NÍTIDO: resolução cheia do nível no lobby
+  (Equilibrado 0,95) e sombra do diorama mais fina. Partida
+  continua otimizada (Equilibrado ~0,74), sem perder FPS.
+- GELO NOVO: cristais grandes e limpos, gradiente azul de
+  geleira, sem deformação, selo pequeno 1 vez só, crista de
+  cristal facetado. Gelo Mestre preto obsidiana com veias de
+  brasa vermelha. HP e colisão do gelo iguais.
+
+O QUE FOI TESTADO:
+- Persistência do seletor simulada no perfil do Moto G9:
+  salvar Alto/Leve/Auto e "reabrir" mantém a escolha (6/6).
+- Build OK; tsc sem erros novos (só os pré-existentes).
+- Servidor: / 200, /health ok, /version f4224c2c0f27, GLBs 200.
+- Textura do gelo conferida em imagem (antes/depois e as 7
+  skins); o visual 3D final precisa do teste no celular:
+  seletor ficando no nível escolhido, lobby nítido e o gelo
+  novo de perto/de longe (incl. Gelo Mestre).
+
+ARQUIVOS PARA SUBIR — 5 DE CÓDIGO + 2 DE TEXTO:
+---------------------------------------------------------
+1.  engine.ts — OBRIGATÓRIO (auto-degrade só na partida;
+    escolha x nível efetivo; lobby mais nítido)
+2.  App.tsx — OBRIGATÓRIO (degrade não apaga a escolha salva)
+3.  LobbyOverlay.tsx — OBRIGATÓRIO (texto do seletor)
+4.  textures.ts — OBRIGATÓRIO (textura nova do gelo)
+5.  models.ts — OBRIGATÓRIO (barricada: asas sem selo,
+    crista facetada, cores de cristal)
+6.  LEIA-ME.txt — (documentação atualizada)
+7.  LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt — (esta lista)
+
+=========================================================
+OTIMIZAÇÃO DE GRÁFICOS — MAIS FUNDO (11/12/2026)
+=========================================================
+Suba ESTES 4 arquivos, separados, um por um, por cima do
+que já está no GitHub, e só depois faça UM Manual Deploy no
+Render. /version novo: 6cd77be2e380 (era 4145aaf41c9c).
+Zip completo: apex-drop-br-plano.zip — 89 arquivos.
+
+O QUE ESTAVA ACONTECENDO:
+- A otimização anterior já está no ar (f7153951), mas os
+  gráficos continuam travando no Moto G9.
+- Causa principal: cada casa tinha ~125 partes separadas
+  para desenhar (9.858 no mapa inteiro!) — o celular não
+  dava conta de desenhar tanta coisa por quadro.
+- E o jogo desenhava quase na resolução total da tela
+  (0,95), quando o nível Equilibrado foi projetado para
+  0,74 — ou seja, ~40% mais pixels que o previsto.
+- E quando travava feio, o jogo demorava ~9 a 36 segundos
+  para baixar a qualidade sozinho.
+
+O QUE MUDA NESTA OTIMIZAÇÃO:
+1. CASAS JUNTADAS (structures.ts + models.ts): cada casa
+   agora tem ~18 partes em vez de ~125 — 9.858 -> 1.447
+   partes no mapa (-85%). Mesmo visual, mesmos 143.422
+   triângulos, mesmo tamanho, mesmas sombras (só 536
+   partes fazem sombra agora, antes eram 3.348). Testado
+   casa por casa nos 2 mapas.
+2. RESOLUÇÃO CERTA (engine.ts): o Equilibrado agora
+   desenha de verdade a 0,74 da tela (antes 0,95) — 40%
+   menos pixels para o celular desenhar por quadro.
+3. SEM MSAA NO EQUILIBRADO (engine.ts): o anti-serrilhado
+   é um dos custos mais caros no Moto G9 e numa tela de
+   720p quase não se nota. Agora só o Alto tem MSAA.
+4. SOMBRA MAIS LEVE (engine.ts): no Equilibrado a sombra
+   usa 4 amostras por ponto em vez de 9 (PCF em vez de
+   PCFSoft). O Alto continua com a sombra suave de antes.
+5. BAIXA A QUALIDADE RÁPIDO (engine.ts): quando o jogo
+   trava, agora ele baixa a qualidade em 1-2 segundos
+   (antes demorava 9 a 36 s). Se travar muito feio
+   (menos de 20 FPS), cai o nível na hora.
+6. MENOS COISA LONGE (perfTiers.ts + engine.ts): no
+   Equilibrado, enfeites somem além de 60 m (antes 90 m)
+   e loot além de 90 m (antes 95 m). Texturas com menos
+   filtro anisotrópico no Médio/Leve.
+
+TESTADO NO COMPUTADOR:
+- Build OK (4,71 s); tsc sem erros novos; servidor no ar
+  (/ 200, /health ok, /version 6cd77be2e380).
+- Teste das casas: 9.858 -> 1.447 partes, triângulos
+  idênticos (143.422), posição e tamanho idênticos.
+- NÃO deu para medir FPS de verdade aqui (o Chrome do
+  computador não roda o jogo 3D) — o ganho no Moto G9 é
+  estimado, não medido. Falta o teste no seu celular.
+
+ARQUIVOS PARA SUBIR — 4 NO TOTAL:
+---------------------------------------------------------
+1.  engine.ts — OBRIGATÓRIO (resolução certa + sem MSAA no
+    Equilibrado + sombra leve + baixa qualidade rápido)
+2.  structures.ts — OBRIGATÓRIO (casas juntadas: 9.858 -> 1.447)
+3.  models.ts — OBRIGATÓRIO (a função de juntar, usada nas casas)
+4.  perfTiers.ts — OBRIGATÓRIO (menos coisa longe no Médio/Leve)
+
+SITE NO AR:
+https://apex-drop-br-beta.onrender.com
+
+COMANDOS NO RENDER:
+-------------------
+Build Command:
+npm install --include=dev && npm run build
+
+Start Command:
+npm start
+
+=================================================================
+LISTA ANTERIOR — CORREÇÃO NA PARTIDA + OTIMIZAÇÃO (11/12/2026)
+=================================================================
+CORREÇÃO NA PARTIDA + OTIMIZAÇÃO (11/12/2026)
+=========================================================
+Suba ESTES 3 arquivos, separados, um por um, por cima do
+que já está no GitHub, e só depois faça UM Manual Deploy no
+Render. /version novo: 4145aaf41c9c (era 263f7a5ebd9a).
+Zip completo: apex-drop-br-plano.zip — 89 arquivos.
+
+O QUE ESTAVA ACONTECENDO (teste na partida no celular):
+1. TODAS as estruturas piscavam/tremiam na partida.
+2. Os bots (NPCs) atravessavam as paredes das casas.
+3. Você ficava invisível na partida (só os bots apareciam).
+4. O jogo estava muito lagado no Moto G9.
+
+O QUE MUDA NESTA CORREÇÃO:
+1. PISCANDO (engine.ts): a sombra do sol seguia o jogador
+   e cada passo deslocava o mapa de sombra por uma fração
+   de pixel — por isso TUDO tremia. Agora a sombra só se
+   move em passos inteiros de pixel (não treme mais) e o
+   ajuste anti-manchas foi reforçado.
+2. BOTS ATRAVESSANDO PAREDES (server.js): o servidor não
+   aplicava colisão nenhuma nos bots. Agora os bots usam a
+   MESMA colisão das paredes que você usa — não passam por
+   parede nenhuma, entram nas casas pela porta (ou contornam
+   a casa). Testado: 20.755 posições de bots verificadas em
+   75 s de partida real, ZERO atravessaram parede, e 5 bots
+   entraram dentro de casas pela porta. Os bots também não
+   pousam mais dentro de casas nem dentro das construções
+   da Base Aérea.
+3. VOCÊ INVISÍVEL (engine.ts): era o mesmo erro do lobby
+   (o personagem sumia quando o modelo 3D terminava de
+   carregar). O lobby já tinha sido corrigido; agora a
+   partida tem a mesma proteção: o modelo novo só troca
+   depois de pronto, e se falhar, o personagem simples
+   aparece no lugar — você nunca mais some da partida.
+4. OTIMIZAÇÃO (models.ts + engine.ts): a Base Aérea tinha
+   379 partes separadas para desenhar (758 desenhos com
+   sombra). Agora as partes foram juntadas por material:
+   104 partes, mesmo visual, mesmos 213.770 triângulos.
+   E os modelos de armas, veículos, avião e animações não
+   carregam mais todos juntos com os personagens na abertura
+   — esperam 1,2 s, para o lobby abrir liso. O tier
+   automático já estava certo: o Moto G9 cai no
+   Equilibrado (sombra 1024, resolução 0,78x); se ficar
+   pesado, o jogo baixa sozinho para o Leve.
+
+TESTADO NO COMPUTADOR:
+- Build OK; servidor no ar (/ 200, /health ok).
+- Teste de paredes: PASS (0 penetrações em 20.755 amostras).
+- Teste do aeroporto: 379 -> 104 partes, triângulos e
+  tamanho idênticos, clone funciona.
+- Teste da sombra: o mapa de sombra agora só se move em
+  passos inteiros de pixel (erro ~0).
+- Falta só o teste no seu celular: estruturas sem piscar,
+  bots sem atravessar parede, você visível, e se ficou
+  menos lagado.
+
+ARQUIVOS PARA SUBIR — 3 NO TOTAL:
+---------------------------------------------------------
+1.  server.js — OBRIGATÓRIO (bots com colisão de parede)
+2.  engine.ts — OBRIGATÓRIO (sombra sem piscar + você
+    visível na partida + carregamento aos poucos)
+3.  models.ts — OBRIGATÓRIO (Base Aérea juntada: 379 -> 104)
+
+SITE NO AR:
+https://apex-drop-br-beta.onrender.com
+
+COMANDOS NO RENDER:
+-------------------
+Build Command:
+npm install --include=dev && npm run build
+
+Start Command:
+npm start
+
+=================================================================
+LISTA ANTERIOR — CORREÇÃO DO LOBBY (11/12/2026)
+=================================================================
+CORREÇÃO URGENTE — PERSONAGEM SUMIA DO LOBBY (11/12/2026)
+=========================================================
+Suba ESTES 2 arquivos, separados, um por um, por cima do
+que já está no GitHub, e só depois faça UM Manual Deploy no
+Render. /version novo: 263f7a5ebd9a (era 5186eca47a6a).
+Zip completo: apex-drop-br-plano.zip — 89 arquivos.
+
+O QUE ESTAVA ACONTECENDO:
+- O lobby carregava, mas o personagem (Paraquedista) NÃO
+  aparecia no helipad — o lugar ficava vazio.
+- Uns 10 s depois, a tela ficava toda preta sozinha.
+- Causa: um erro no código (models.ts) na hora que o
+  personagem 3D terminava de carregar — o jogo tentava
+  esconder o modelo antigo e quebrava, apagando o
+  personagem. O erro se repetia para cada personagem que
+  carregava e podia pesar no celular.
+
+O QUE MUDA NESTA CORREÇÃO:
+- O erro foi corrigido (models.ts) e o lobby agora tem
+  proteção: se o personagem 3D falhar por qualquer motivo,
+  o personagem simples aparece no lugar — o helipad nunca
+  mais fica vazio (engine.ts).
+- Testado no computador: o Paraquedista aparece no helipad
+  e o lobby fica ligado sem erro e sem tela preta.
+  Falta só o teste no seu celular.
+
+ARQUIVOS PARA SUBIR — 2 NO TOTAL:
+---------------------------------------------------------
+1.  models.ts — OBRIGATÓRIO (correção do erro que apagava
+    o personagem do lobby)
+2.  engine.ts — OBRIGATÓRIO (proteção: personagem simples
+    aparece se o 3D falhar)
+
+SITE NO AR:
+https://apex-drop-br-beta.onrender.com
+
+COMANDOS NO RENDER:
+-------------------
+Build Command:
+npm install --include=dev && npm run build
+
+Start Command:
+npm start
+
+=================================================================
+LISTA ANTERIOR — SOLDADO + AEROPORTO + QUEDA NA TERRA (11/12/2026)
+=================================================================
 PACOTE NOVO — SOLDADO + AEROPORTO + QUEDA NA TERRA (11/12/2026)
 =========================================================
 Suba ESTES 11 arquivos, separados, um por um, por cima do

@@ -554,6 +554,14 @@ export class BattleRoyaleEngine {
   // Níveis de Desempenho (perfTiers.ts, tabela PERF_TIERS — fonte única):
   // o nível deriva da qualidade e alimenta sombras, culling e névoa.
   private perfTier: PerfTier = 'medio';
+  // Escolha do jogador (seletor do lobby) x nível EFETIVO: o auto-degrade
+  // da partida pode baixar `perfTier`/`quality` (efetivos), mas NUNCA
+  // apaga a escolha — ela volta a valer ao retornar ao lobby e na
+  // próxima partida. Sem essa separação, clicar em "Alto" no lobby
+  // revertia sozinho para "Equilibrado" em poucos segundos (o degrade
+  // rodava também no lobby e o App sincronizava o seletor para baixo).
+  private chosenQuality: GraphicsQuality = 'medium';
+  private chosenTier: PerfTier = 'medio';
   private propCullDistance = Infinity;
   private lootCullDistance = Infinity;
   // Geração da construção do mundo (rebuildMapWorld em pedaços): cada
@@ -832,6 +840,10 @@ export class BattleRoyaleEngine {
     this.onRankedResult = onRankedResult;
     this.onPerfTierAutoChange = onPerfTierAutoChange;
     if (initialQuality) this.quality = initialQuality;
+    this.chosenQuality = this.quality;
+    this.chosenTier = perfTierForQuality(this.quality);
+    this.perfTier = this.chosenTier;
+    this.degradeFloorTier = lowerPerfTier(this.chosenTier);
 
     this.voiceCall = new VoiceCallManager({
       sendSignal: (targetId, signal) => {
@@ -2725,25 +2737,43 @@ export class BattleRoyaleEngine {
     autoOptimize = true
   ): void {
     this.resolutionId = resolutionId;
-    this.quality = quality;
     this.controlScheme = controlScheme;
     this.targetFps = targetFps;
-    // O nível deriva da qualidade (tabela PERF_TIERS). O piso do
-    // auto-degrade é UM nível abaixo do nível escolhido — e só é
-    // recalculado quando o nível MUDA de verdade: quando o App ecoa de
-    // volta um nível que o auto-degrade já baixou, o piso antigo é
-    // mantido (senão o degrade desceria um nível a cada eco).
+    this.autoOptimize = autoOptimize;
+    // `quality` aqui é a ESCOLHA do jogador (seletor do lobby, salva no
+    // navegador pelo App). O piso do auto-degrade é UM nível abaixo da
+    // escolha. A escolha só vira nível efetivo na hora se ela MUDOU ou
+    // se estamos no lobby; um eco de configuração no meio da partida
+    // (trocar FPS/resolução) não desfaz um degrade já aplicado nem
+    // reseta a escala dinâmica.
     const newTier = perfTierForQuality(quality);
-    if (newTier !== this.perfTier) {
-      this.degradeFloorTier = lowerPerfTier(newTier);
+    const choiceChanged =
+      quality !== this.chosenQuality || newTier !== this.chosenTier;
+    this.chosenQuality = quality;
+    this.chosenTier = newTier;
+    this.degradeFloorTier = lowerPerfTier(newTier);
+    if (choiceChanged || this.inLobby) {
+      this.quality = quality;
+      this.perfTier = newTier;
+      this.lowFpsWindows = 0;
+      this.dynamicScale = 1.0;
+      this.lastOptCheckAt = 0;
+      this.optCheckFrames = 0;
     }
-    this.perfTier = newTier;
-    this.lowFpsWindows = 0;
+    this.applyResolutionAndQuality();
+  }
+
+  /** Restaura o nível escolhido pelo jogador (desfaz o auto-degrade da
+   *  partida). Chamado ao voltar ao lobby e ao entrar numa partida nova:
+   *  o degrade vale só dentro da partida em que aconteceu. */
+  private restoreChosenGraphics(): void {
+    this.quality = this.chosenQuality;
+    this.perfTier = this.chosenTier;
+    this.degradeFloorTier = lowerPerfTier(this.chosenTier);
     this.dynamicScale = 1.0;
-    if (this.autoOptimize !== autoOptimize) {
-      this.autoOptimize = autoOptimize;
-      if (!autoOptimize) this.dynamicScale = 1.0;
-    }
+    this.lowFpsWindows = 0;
+    this.lastOptCheckAt = 0;
+    this.optCheckFrames = 0;
     this.applyResolutionAndQuality();
   }
 
@@ -2752,7 +2782,8 @@ export class BattleRoyaleEngine {
     return this.perfTier;
   }
 
-  /** Troca o nível e avisa o App (para o lobby refletir o auto-degrade). */
+  /** Auto-degrade: baixa só o nível EFETIVO da partida atual. A escolha
+   *  salva (chosenQuality/chosenTier) e o seletor do lobby não mudam. */
   private applyPerfTier(tier: PerfTier, notify: boolean): void {
     this.perfTier = tier;
     this.quality = PERF_TIERS[tier].quality;
@@ -2776,9 +2807,18 @@ export class BattleRoyaleEngine {
     let renderW = viewW;
     let renderH = viewH;
 
+    // Lobby nítido (2026-12-11): o lobby é um diorama quase estático com
+    // o operador em close — borrão e serrilhado aparecem muito mais nele
+    // que na partida. No lobby, resScale e escala dinâmica NÃO valem:
+    // desenha no maxPixelRatio cheio do nível (Equilibrado volta aos
+    // 0,95 de antes da otimização; a partida continua em ≈0,74). Ao
+    // entrar na partida (welcome) e ao voltar ao lobby (leaveToLobby)
+    // esta função roda de novo e troca a escala.
     const qualityResScale =
-      isRealistic || this.quality === 'ultra' ? 1.0 : spec.resScale;
-    const effectiveScale = qualityResScale * (this.autoOptimize && !isRealistic ? this.dynamicScale : 1.0);
+      isRealistic || this.quality === 'ultra' || this.inLobby ? 1.0 : spec.resScale;
+    const effectiveScale =
+      qualityResScale *
+      (this.autoOptimize && !isRealistic && !this.inLobby ? this.dynamicScale : 1.0);
 
     if (preset && preset.width > 0 && preset.height > 0 && this.controlScheme === 'emulator') {
       const scale = this.isSoftwareGl ? 0.5 : effectiveScale;
@@ -2800,10 +2840,12 @@ export class BattleRoyaleEngine {
           ? Math.min(window.devicePixelRatio || 1, 1.75)
           : spec.maxPixelRatio;
       const resScaleFactor =
-        isRealistic || this.quality === 'ultra' ? 1 : spec.resScale;
+        isRealistic || this.quality === 'ultra' || this.inLobby ? 1 : spec.resScale;
       const dpr = Math.max(
         0.5,
-        baseDpr * resScaleFactor * (this.autoOptimize && !isRealistic ? this.dynamicScale : 1.0)
+        baseDpr *
+          resScaleFactor *
+          (this.autoOptimize && !isRealistic && !this.inLobby ? this.dynamicScale : 1.0)
       );
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : dpr);
       this.camera.aspect = viewW / viewH;
@@ -2835,7 +2877,24 @@ export class BattleRoyaleEngine {
     // Realistic ocean & reflection intensity (weather lighting/fog handled smoothly by stepWeatherVisuals)
     this.scene.environmentIntensity = isRealistic ? 1.25 : 1.0;
     if (this.sunLight) {
-      this.sunLight.shadow.radius = isRealistic ? 2.6 : 1.0;
+      // Sombra do lobby: câmera apertada no diorama (±24 m em vez dos
+      // ±88 m da partida) — o mesmo mapa de 1024 vira texel ~3,7× mais
+      // fino, então a sombra do operador/hangar deixa de ser blocada e
+      // dura mesmo com PCF, e menos objetos entram no passe de sombra
+      // (compensa parte do DPR maior do lobby). Raio maior suaviza a
+      // borda no PCF. Na partida volta ±88 / raio 1,0 (snap anti-flicker
+      // usa esses limites). Sem recompilar material: só projeção.
+      this.sunLight.shadow.radius = isRealistic ? 2.6 : this.inLobby ? 2.4 : 1.0;
+      const shadowExtent = this.inLobby ? 24 : 88;
+      const shadowCam = this.sunLight.shadow.camera;
+      if (shadowCam.right !== shadowExtent) {
+        shadowCam.left = -shadowExtent;
+        shadowCam.right = shadowExtent;
+        shadowCam.top = shadowExtent;
+        shadowCam.bottom = -shadowExtent;
+        shadowCam.updateProjectionMatrix();
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
     if (this.oceanMat) {
       this.oceanMat.roughness = isRealistic ? 0.11 : 0.22;
@@ -3141,6 +3200,11 @@ export class BattleRoyaleEngine {
           if (this.lobbyRig) this.lobbyRig.group.visible = false;
           this.lobbyVehicle.group.visible = false;
           this.lobbyDiorama.visible = false;
+          // Partida nova começa no nível ESCOLHIDO e na escala da
+          // partida (resScale/dynamicScale voltam a valer; o lobby
+          // desenhava mais nítido). O auto-degrade só atua daqui em
+          // diante, medindo só frames da partida.
+          this.restoreChosenGraphics();
           this.latestSnapshot = msg.snapshot;
           const me = msg.snapshot.players.find((p) => p.id === this.localId);
           if (me) {
@@ -3409,6 +3473,10 @@ export class BattleRoyaleEngine {
     if (this.lobbyRig) this.lobbyRig.group.visible = true;
     this.lobbyVehicle.group.visible = true;
     this.lobbyDiorama.visible = true;
+    // Volta ao lobby: desfaz o auto-degrade da partida e reaplica a
+    // escala nítida do lobby. O seletor mostra a escolha do jogador,
+    // não o nível rebaixado durante a partida.
+    this.restoreChosenGraphics();
     this.renderer.shadowMap.needsUpdate = true;
     this.adsActive = false;
     this.victoryActive = false;
@@ -6958,8 +7026,8 @@ export class BattleRoyaleEngine {
       // Adaptive Auto-Optimization: tunes internal resolution scale to hold smooth FPS on mobile/PC.
       // Evolução (níveis de desempenho): se o FPS continua baixo mesmo com
       // o dynamicScale já no piso, o nível DESCE um degrau (Alto → Médio →
-      // Leve), no máximo até degradeFloorTier (um nível abaixo do inicial),
-      // e avisa o App para o lobby refletir. Nunca sobe de nível sozinho.
+      // Leve), no máximo até degradeFloorTier (um nível abaixo do
+      // escolhido). Nunca sobe de nível sozinho.
       // Otimização de gráficos (2026-12-11): a janela é medida em TEMPO
       // REAL (performance.now), não em dt acumulado — o dt é travado em
       // 0,05 s, então a 5 FPS de verdade a janela de 1,5 s levava 6 s
@@ -6967,7 +7035,16 @@ export class BattleRoyaleEngine {
       // de 1 s, passo maior (0,15) e queda de nível já na 1ª janela ruim
       // com a escala no piso; FPS < 20 cai o nível na hora, sem esperar
       // a escala descer.
-      if (this.autoOptimize && !this.isSoftwareGl) {
+      // CORREÇÃO (2026-12-11, "clico pra mudar os gráficos e volta pro
+      // normal"): o degrade SÓ roda em partida. Antes rodava também no
+      // lobby — clicar em Alto no Moto G9 derrubava o FPS do lobby, e em
+      // 1–4 s o degrade rebaixava para Equilibrado e o seletor voltava
+      // sozinho. No lobby a janela fica zerada, então a 1ª medição da
+      // partida conta só frames da partida.
+      if (this.inLobby) {
+        this.lastOptCheckAt = 0;
+        this.optCheckFrames = 0;
+      } else if (this.autoOptimize && !this.isSoftwareGl) {
         if (this.lastOptCheckAt === 0) this.lastOptCheckAt = now;
         this.optCheckFrames += 1;
         if (now - this.lastOptCheckAt >= 1000) {

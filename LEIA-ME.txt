@@ -1,4 +1,27 @@
 ----------------------------------------------------------------
+SELETOR DE GRÁFICOS DO LOBBY + GELO NOVO (11/12/2026, pedido do Gilberto)
+----------------------------------------------------------------
+- BUG CORRIGIDO: clicar para mudar a qualidade dos gráficos no lobby
+  não pegava — voltava sozinho para o "normal" (Equilibrado). Causa:
+  o ajuste automático de qualidade (auto-degrade) rodava TAMBÉM no
+  lobby, media o FPS do menu e rebaixava o nível, sobrescrevendo a
+  escolha. Agora o ajuste automático só atua DENTRO da partida; a
+  qualidade escolhida no lobby fica salva e aplicada, inclusive ao
+  fechar e reabrir o jogo. Se a partida rebaixar por travamento,
+  voltar ao lobby restaura a escolha original.
+- LOBBY MAIS NÍTIDO: no lobby o jogo desenha na resolução cheia do
+  nível (Equilibrado 0,95, como antes da otimização) e a sombra do
+  diorama ficou mais fina. Na partida continua tudo otimizado
+  (Equilibrado ~0,74) para não travar.
+- GELO NOVO: textura da barricada redesenhada — 7 cristais grandes
+  sobre gradiente azul de geleira, sem deformação (canvas 384x480 na
+  proporção do painel), selo APEX DROP BR pequeno aparecendo 1 vez só,
+  crista/espinhos de cristal facetado. Gelo Mestre agora é obsidiana
+  quase preta com veias de brasa vermelha. HP/colisão iguais.
+- Arquivos alterados: engine.ts, App.tsx, LobbyOverlay.tsx,
+  textures.ts, models.ts.
+
+----------------------------------------------------------------
 SÓ 3 PERSONAGENS NO OPERADOR (11/12/2026, pedido do Gilberto)
 ----------------------------------------------------------------
 - No Operador ficam SÓ os 3 humanos realistas: Paraquedista (padrão),

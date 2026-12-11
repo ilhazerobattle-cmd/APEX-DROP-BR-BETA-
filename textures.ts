@@ -288,16 +288,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   contactShadow.wrapS = THREE.ClampToEdgeWrapping;
   contactShadow.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 12. Gelo cristalino (novo visual 2026-12-09 — pesquisa no GitHub:
-  //    "Ice Crystal Cluster" CC0 no 3DAssets.dev, "Crystal Pack" CC0 do
-  //    iPoly3D no Poly Pizza, e a receita de gelo do shader de tundra do
-  //    MolochDaGod/survival no GitHub — base azul profunda, facetas claras,
-  //    brilho de borda (rim) e especular cristalino. Nada copiado de outro
-  //    jogo: o desenho é por código, só o nome APEX DROP BR é do jogo.
-  //    O visual antigo era um painel chapado com um banner gigante de
-  //    texto (parecia um cartaz — era o "feioso"). Agora o gelo é de fato
-  //    cristal facetado, com o nome só num selo pequeno no topo.
-  //    PRNG com seed fixa: a textura sai idêntica em toda abertura.
+  // 12. Gelo cristalino — redesenho 2026-12-11 (Gilberto achou feio).
+  //     Problemas do desenho anterior: textura 512x256 (paisagem) esticada
+  //     num painel alto (1,74 x 2,2 m) deformava tudo; facetas triangulares
+  //     miúdas com contorno branco viravam um mosaico sujo em baixa
+  //     resolução (Moto G9, Medium ~0,74 DPR); o selo escuro grande se
+  //     repetia no centro E nas duas asas (3 logos) e parecia cartaz.
+  //     Novo desenho, 100% por código (nenhuma arte de outro jogo):
+  //     canvas 384x480 na proporção real do painel, poucos cristais GRANDES
+  //     e alongados (legíveis de longe e com DPR baixo), gradiente limpo
+  //     de geleira (branco-azulado no topo -> azul profundo na base),
+  //     brilho diagonal forte, geada em samambaia nos cantos, moldura de
+  //     cristal bem marcada para a silhueta ler contra grama/céu e selo
+  //     APEX DROP BR pequeno e discreto só no topo do painel central
+  //     (as asas usam UV recortado em models.ts, sem selo). Gelo Mestre:
+  //     obsidiana quase preta com veias de brasa vermelha brilhando.
+  //     PRNG com seed fixa: a textura sai idêntica em toda abertura.
+  //     Custo: desenhado 1x na abertura; por frame é só a mesma textura.
   const mulberry32 = (seed: number) => () => {
     seed |= 0;
     seed = (seed + 0x6d2b79f5) | 0;
@@ -313,190 +320,326 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       parseInt(h.slice(4, 6), 16),
     ];
   };
-  const mixHex = (a: string, b: string, t: number): string => {
-    const [r1, g1, b1] = hexRgb(a);
-    const [r2, g2, b2] = hexRgb(b);
-    const r = Math.round(r1 + (r2 - r1) * t);
-    const g = Math.round(g1 + (g2 - g1) * t);
-    const bl = Math.round(b1 + (b2 - b1) * t);
-    return `rgb(${r},${g},${bl})`;
+  const rgba = (hex: string, a: number): string => {
+    const [r, g, b] = hexRgb(hex);
+    return `rgba(${r},${g},${b},${a})`;
   };
-  const makeBarricadeTexture = (
-    topHex: string,
-    midHex: string,
-    botHex: string,
-    accentHex: string,
-    textHex: string,
-    strokeHex: string,
-    subtitle = 'BARRICADA DE GELO TÁTICA'
-  ): THREE.CanvasTexture => {
-    const [bc, bctx] = makeCanvas(512, 256);
-    const rand = mulberry32(1337);
-    // Base: gelo de geleira — claro no topo, profundo embaixo.
-    const grad = bctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, topHex);
-    grad.addColorStop(0.45, midHex);
-    grad.addColorStop(1, botHex);
-    bctx.fillStyle = grad;
-    bctx.fillRect(0, 0, 512, 256);
 
-    // Facetas de cristal: grade com jitter, 2 triângulos por célula, cada
-    // um com um tom entre profundo/claro — é isso que lê como cristal.
-    const cols = 9;
-    const rows = 5;
-    const cw = 512 / cols;
-    const ch = 256 / rows;
-    const pts: [number, number][][] = [];
-    for (let r = 0; r <= rows; r++) {
-      pts[r] = [];
-      for (let c = 0; c <= cols; c++) {
-        const jx = c === 0 || c === cols ? 0 : (rand() - 0.5) * cw * 0.7;
-        const jy = r === 0 || r === rows ? 0 : (rand() - 0.5) * ch * 0.7;
-        pts[r][c] = [c * cw + jx, r * ch + jy];
-      }
-    }
-    const facet = (p1: [number, number], p2: [number, number], p3: [number, number]) => {
-      const cy = (p1[1] + p2[1] + p3[1]) / 3 / 256;
-      const light = rand();
-      // Metade das facetas puxa para o claro (luz), metade para o profundo.
-      const base = light > 0.62 ? mixHex(topHex, midHex, rand() * 0.5) : light > 0.3 ? mixHex(midHex, botHex, rand() * 0.6) : mixHex(botHex, midHex, rand() * 0.45);
-      void cy;
-      bctx.fillStyle = base;
-      bctx.globalAlpha = 0.55 + rand() * 0.4;
+  interface IcePalette {
+    top: string;    // topo, quase branco
+    upper: string;  // azul claro
+    mid: string;    // cor principal
+    deep: string;   // profundidade
+    bottom: string; // base profunda
+    accent: string; // moldura / brilhos
+    dark: string;   // contorno externo / selo
+    ember?: boolean; // Gelo Mestre: veias de brasa
+    label?: string;  // texto pequeno sob o selo (só Mestre)
+  }
+
+  const makeBarricadeTexture = (pal: IcePalette): THREE.CanvasTexture => {
+    const W = 384;
+    const H = 480;
+    const [bc, bctx] = makeCanvas(W, H);
+    const rand = mulberry32(20261211);
+    const ember = pal.ember === true;
+
+    // --- Base: gradiente de geleira, limpo e com profundidade ---
+    const grad = bctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, pal.top);
+    grad.addColorStop(0.28, pal.upper);
+    grad.addColorStop(0.55, pal.mid);
+    grad.addColorStop(0.82, pal.deep);
+    grad.addColorStop(1, pal.bottom);
+    bctx.fillStyle = grad;
+    bctx.fillRect(0, 0, W, H);
+
+    // Luz vindo do canto superior esquerdo + sombra profunda na base.
+    const glow = bctx.createRadialGradient(70, 40, 10, 70, 40, 340);
+    glow.addColorStop(0, ember ? 'rgba(255,90,40,0.28)' : 'rgba(255,255,255,0.5)');
+    glow.addColorStop(1, 'rgba(255,255,255,0)');
+    bctx.fillStyle = glow;
+    bctx.fillRect(0, 0, W, H);
+    const shade = bctx.createLinearGradient(0, H * 0.62, 0, H);
+    shade.addColorStop(0, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, rgba(pal.dark, 0.42));
+    bctx.fillStyle = shade;
+    bctx.fillRect(0, H * 0.62, W, H * 0.38);
+
+    // --- Cristais grandes e alongados (a forma principal do gelo) ---
+    // Cada cristal é um hexágono vertical inclinado: face esquerda clara,
+    // face direita profunda — volume sem precisar de detalhe miúdo.
+    const crystal = (
+      cx: number, topY: number, botY: number, halfW: number, lean: number,
+      lightA: number, deepA: number
+    ) => {
+      const tipY = topY - halfW * 0.9;
+      const midY = (topY + botY) / 2;
+      // Face clara (esquerda)
+      bctx.fillStyle = rgba(ember ? '#7f1d1d' : '#ffffff', lightA);
       bctx.beginPath();
-      bctx.moveTo(p1[0], p1[1]);
-      bctx.lineTo(p2[0], p2[1]);
-      bctx.lineTo(p3[0], p3[1]);
+      bctx.moveTo(cx + lean, tipY);
+      bctx.lineTo(cx - halfW, topY + (botY - topY) * 0.22);
+      bctx.lineTo(cx - halfW * 0.82, botY);
+      bctx.lineTo(cx, botY - halfW * 0.5);
+      bctx.lineTo(cx, midY);
       bctx.closePath();
       bctx.fill();
-      bctx.globalAlpha = 1;
-      bctx.strokeStyle = 'rgba(255,255,255,0.30)';
-      bctx.lineWidth = 1;
+      // Face profunda (direita)
+      bctx.fillStyle = rgba(pal.dark, deepA);
+      bctx.beginPath();
+      bctx.moveTo(cx + lean, tipY);
+      bctx.lineTo(cx + halfW, topY + (botY - topY) * 0.3);
+      bctx.lineTo(cx + halfW * 0.8, botY);
+      bctx.lineTo(cx, botY - halfW * 0.5);
+      bctx.lineTo(cx, midY);
+      bctx.closePath();
+      bctx.fill();
+      // Aresta central brilhante
+      bctx.strokeStyle = rgba(ember ? '#ff8a5c' : '#ffffff', ember ? 0.5 : 0.55);
+      bctx.lineWidth = 2;
+      bctx.beginPath();
+      bctx.moveTo(cx + lean, tipY);
+      bctx.lineTo(cx, midY);
+      bctx.lineTo(cx, botY - halfW * 0.5);
       bctx.stroke();
     };
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const a = pts[r][c];
-        const b = pts[r][c + 1];
-        const d = pts[r + 1][c];
-        const e = pts[r + 1][c + 1];
-        facet(a, b, e);
-        facet(a, e, d);
-      }
-    }
+    // Composição fixa: cristal central alto + laterais menores atrás.
+    crystal(58, 150, 470, 52, -10, 0.16, 0.2);
+    crystal(330, 170, 470, 56, 12, 0.14, 0.24);
+    crystal(118, 110, 460, 44, -6, 0.2, 0.16);
+    crystal(272, 96, 462, 46, 8, 0.22, 0.18);
+    crystal(192, 64, 468, 62, 0, 0.3, 0.22);
+    crystal(28, 250, 478, 34, -8, 0.12, 0.26);
+    crystal(360, 260, 478, 34, 8, 0.12, 0.28);
 
-    // Brilho diagonal de luz (gloss) — duas faixas suaves.
-    for (const [x0, alpha] of [[90, 0.10], [330, 0.07]] as [number, number][]) {
-      const sheen = bctx.createLinearGradient(x0, 0, x0 + 130, 256);
-      sheen.addColorStop(0, `rgba(255,255,255,0)`);
-      sheen.addColorStop(0.5, `rgba(255,255,255,${alpha})`);
-      sheen.addColorStop(1, `rgba(255,255,255,0)`);
-      bctx.fillStyle = sheen;
-      bctx.fillRect(x0 - 40, 0, 210, 256);
-    }
-
-    // Rachaduras finas de gelo (escuras com filete claro ao lado).
-    for (let i = 0; i < 7; i++) {
-      let x = 20 + rand() * 470;
-      let y = 30 + rand() * 150;
-      bctx.strokeStyle = 'rgba(8,20,40,0.45)';
-      bctx.lineWidth = 1.4;
+    // Planos internos de fratura: faixas diagonais translúcidas.
+    for (let i = 0; i < 6; i++) {
+      const x = 30 + rand() * (W - 60);
+      const y = 120 + rand() * 260;
+      const len = 70 + rand() * 130;
+      const ang = -0.9 + rand() * 0.5;
+      bctx.strokeStyle = rgba(ember ? '#fca5a5' : '#ffffff', 0.1 + rand() * 0.12);
+      bctx.lineWidth = 3 + rand() * 7;
+      bctx.lineCap = 'round';
       bctx.beginPath();
       bctx.moveTo(x, y);
-      for (let s = 0; s < 3; s++) {
-        x += (rand() - 0.5) * 90;
-        y += 22 + rand() * 26;
-        bctx.lineTo(x, y);
-      }
-      bctx.stroke();
-      bctx.strokeStyle = 'rgba(255,255,255,0.25)';
-      bctx.lineWidth = 1;
+      bctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
       bctx.stroke();
     }
 
-    // Geada na base: faixa branca suave + manchas.
-    const frost = bctx.createLinearGradient(0, 196, 0, 256);
-    frost.addColorStop(0, 'rgba(255,255,255,0)');
-    frost.addColorStop(1, 'rgba(255,255,255,0.5)');
-    bctx.fillStyle = frost;
-    bctx.fillRect(0, 196, 512, 60);
-    for (let i = 0; i < 10; i++) {
-      const x = rand() * 512;
-      const y = 222 + rand() * 34;
-      const r = 10 + rand() * 26;
-      const g2 = bctx.createRadialGradient(x, y, 1, x, y, r);
-      g2.addColorStop(0, 'rgba(255,255,255,0.4)');
-      g2.addColorStop(1, 'rgba(255,255,255,0)');
-      bctx.fillStyle = g2;
+    // Bolhas de ar presas no gelo (poucas, só perto da base).
+    for (let i = 0; i < 42; i++) {
+      const x = 16 + rand() * (W - 32);
+      const y = H * 0.45 + rand() * H * 0.52;
+      const r = 1 + rand() * 2.4;
+      bctx.fillStyle = `rgba(255,255,255,${0.1 + rand() * 0.22})`;
       bctx.beginPath();
       bctx.arc(x, y, r, 0, Math.PI * 2);
       bctx.fill();
     }
 
-    // Brilhos (glints) — estrelinhas de 4 pontas.
-    for (let i = 0; i < 22; i++) {
-      const x = rand() * 512;
-      const y = rand() * 220;
-      const s = 2 + rand() * 4;
-      const a = 0.35 + rand() * 0.55;
-      bctx.strokeStyle = accentHex;
-      bctx.globalAlpha = a;
+    // --- Brilho diagonal (gloss) forte e limpo ---
+    const gloss = (x0: number, wdt: number, alpha: number) => {
+      const g = bctx.createLinearGradient(x0, 0, x0 + wdt, H);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, `rgba(255,255,255,${alpha})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      bctx.fillStyle = g;
+      bctx.beginPath();
+      bctx.moveTo(x0, 0);
+      bctx.lineTo(x0 + wdt, 0);
+      bctx.lineTo(x0 + wdt - 90, H);
+      bctx.lineTo(x0 - 90, H);
+      bctx.closePath();
+      bctx.fill();
+    };
+    gloss(96, 120, ember ? 0.1 : 0.3);
+    gloss(268, 44, ember ? 0.06 : 0.18);
+
+    // --- Rachaduras / veias ---
+    const crack = (x0: number, y0: number, steps: number, spread: number) => {
+      const pts: [number, number][] = [[x0, y0]];
+      let x = x0;
+      let y = y0;
+      for (let sIdx = 0; sIdx < steps; sIdx++) {
+        x += (rand() - 0.5) * spread;
+        y += 26 + rand() * 34;
+        pts.push([x, y]);
+      }
+      const path = () => {
+        bctx.beginPath();
+        bctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) bctx.lineTo(pts[i][0], pts[i][1]);
+      };
+      if (ember) {
+        // Veia de brasa: halo vermelho largo + núcleo laranja claro.
+        bctx.save();
+        bctx.shadowColor = 'rgba(255,60,20,0.9)';
+        bctx.shadowBlur = 12;
+        bctx.strokeStyle = 'rgba(220,38,38,0.85)';
+        bctx.lineWidth = 3.4;
+        bctx.lineJoin = 'round';
+        path();
+        bctx.stroke();
+        bctx.shadowBlur = 0;
+        bctx.strokeStyle = 'rgba(255,180,90,0.95)';
+        bctx.lineWidth = 1.4;
+        path();
+        bctx.stroke();
+        bctx.restore();
+      } else {
+        bctx.strokeStyle = rgba(pal.dark, 0.35);
+        bctx.lineWidth = 2.4;
+        bctx.lineJoin = 'round';
+        path();
+        bctx.stroke();
+        bctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        bctx.lineWidth = 1.3;
+        path();
+        bctx.stroke();
+      }
+      // Ramificação curta a partir do meio.
+      const mid = pts[Math.floor(pts.length / 2)];
+      bctx.strokeStyle = ember ? 'rgba(255,120,60,0.8)' : 'rgba(255,255,255,0.55)';
       bctx.lineWidth = 1.2;
+      bctx.beginPath();
+      bctx.moveTo(mid[0], mid[1]);
+      bctx.lineTo(mid[0] + (rand() > 0.5 ? 1 : -1) * (26 + rand() * 30), mid[1] + 18 + rand() * 22);
+      bctx.stroke();
+    };
+    if (ember) {
+      crack(96, 96, 6, 54);
+      crack(196, 70, 7, 62);
+      crack(300, 110, 6, 50);
+      crack(150, 250, 4, 46);
+      crack(258, 270, 4, 46);
+    } else {
+      crack(104, 150, 5, 52);
+      crack(286, 190, 5, 48);
+      crack(196, 300, 4, 56);
+    }
+
+    // --- Geada: samambaias de gelo nos cantos + véu nas bordas ---
+    const fern = (x: number, y: number, ang: number, len: number, depth: number) => {
+      if (depth <= 0 || len < 4) return;
+      const x2 = x + Math.cos(ang) * len;
+      const y2 = y + Math.sin(ang) * len;
+      bctx.strokeStyle = `rgba(255,255,255,${0.28 + depth * 0.14})`;
+      bctx.lineWidth = Math.max(1, depth * 0.8);
+      bctx.lineCap = 'round';
+      bctx.beginPath();
+      bctx.moveTo(x, y);
+      bctx.lineTo(x2, y2);
+      bctx.stroke();
+      fern(x2, y2, ang - 0.55, len * 0.68, depth - 1);
+      fern(x2, y2, ang + 0.55, len * 0.68, depth - 1);
+      fern(x2, y2, ang, len * 0.78, depth - 1);
+    };
+    if (!ember) {
+      fern(6, H - 4, -1.15, 38, 4);
+      fern(W - 6, H - 4, -1.99, 38, 4);
+      fern(4, 120, 0.5, 30, 3);
+      fern(W - 4, 120, Math.PI - 0.5, 30, 3);
+    }
+    // Véu de geada: topo e base esbranquiçados (no Mestre, cinza quente).
+    const frostTop = bctx.createLinearGradient(0, 0, 0, 44);
+    frostTop.addColorStop(0, ember ? 'rgba(255,120,70,0.16)' : 'rgba(255,255,255,0.55)');
+    frostTop.addColorStop(1, 'rgba(255,255,255,0)');
+    bctx.fillStyle = frostTop;
+    bctx.fillRect(0, 0, W, 44);
+    const frostBot = bctx.createLinearGradient(0, H - 74, 0, H);
+    frostBot.addColorStop(0, 'rgba(255,255,255,0)');
+    frostBot.addColorStop(1, ember ? 'rgba(255,90,40,0.2)' : 'rgba(255,255,255,0.5)');
+    bctx.fillStyle = frostBot;
+    bctx.fillRect(0, H - 74, W, 74);
+
+    // Brilhos (glints) de 4 pontas — poucos e maiores, leem no celular.
+    for (let i = 0; i < 11; i++) {
+      const x = 24 + rand() * (W - 48);
+      const y = 70 + rand() * (H - 150);
+      const s = 5 + rand() * 7;
+      bctx.strokeStyle = rgba(ember ? '#ffb37a' : '#ffffff', 0.55 + rand() * 0.4);
+      bctx.lineWidth = 1.8;
+      bctx.lineCap = 'round';
       bctx.beginPath();
       bctx.moveTo(x - s, y);
       bctx.lineTo(x + s, y);
       bctx.moveTo(x, y - s);
       bctx.lineTo(x, y + s);
       bctx.stroke();
-      bctx.globalAlpha = 1;
+      bctx.fillStyle = 'rgba(255,255,255,0.95)';
+      bctx.beginPath();
+      bctx.arc(x, y, 1.7, 0, Math.PI * 2);
+      bctx.fill();
     }
 
-    // Selo pequeno no topo (o nome continua, mas sem cobrir o gelo):
-    // placa escura translúcida + losango de cristal + "APEX DROP BR".
-    const badgeW = 300;
-    const badgeH = 52;
-    const bx = (512 - badgeW) / 2;
-    const by = 16;
-    bctx.fillStyle = 'rgba(6,12,20,0.62)';
-    bctx.strokeStyle = accentHex;
-    bctx.lineWidth = 2;
+    // --- Moldura de cristal: silhueta legível de longe ---
+    bctx.strokeStyle = rgba(pal.dark, 0.6);
+    bctx.lineWidth = 7;
+    bctx.strokeRect(3.5, 3.5, W - 7, H - 7);
+    bctx.strokeStyle = rgba(pal.accent, 0.95);
+    bctx.lineWidth = 3;
+    bctx.strokeRect(10, 10, W - 20, H - 20);
+    // Cantoneiras reforçadas
+    bctx.strokeStyle = rgba(ember ? '#ff7847' : '#ffffff', 0.95);
+    bctx.lineWidth = 5;
+    bctx.lineCap = 'round';
+    const corner = (x: number, y: number, dx: number, dy: number) => {
+      bctx.beginPath();
+      bctx.moveTo(x + dx * 36, y);
+      bctx.lineTo(x, y);
+      bctx.lineTo(x, y + dy * 36);
+      bctx.stroke();
+    };
+    corner(13, 13, 1, 1);
+    corner(W - 13, 13, -1, 1);
+    corner(13, H - 13, 1, -1);
+    corner(W - 13, H - 13, -1, -1);
+
+    // --- Selo APEX DROP BR: pequeno, discreto, só no painel central ---
+    const pillW = 216;
+    const pillH = 36;
+    const px = (W - pillW) / 2;
+    const py = 24;
+    bctx.fillStyle = rgba(pal.dark, ember ? 0.78 : 0.6);
+    bctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    bctx.lineWidth = 1.5;
     bctx.beginPath();
-    bctx.roundRect(bx, by, badgeW, badgeH, 8);
+    bctx.roundRect(px, py, pillW, pillH, 18);
     bctx.fill();
     bctx.stroke();
-    // Losango de cristal à esquerda do texto.
-    const cx = bx + 26;
-    const cy2 = by + badgeH / 2;
-    bctx.fillStyle = accentHex;
+    // Losango de cristal com o "A"
+    const dcx = px + 26;
+    const dcy = py + pillH / 2;
+    const dia = bctx.createLinearGradient(dcx, dcy - 12, dcx, dcy + 12);
+    dia.addColorStop(0, '#ffffff');
+    dia.addColorStop(1, pal.accent);
+    bctx.fillStyle = dia;
     bctx.beginPath();
-    bctx.moveTo(cx, cy2 - 13);
-    bctx.lineTo(cx + 9, cy2);
-    bctx.lineTo(cx, cy2 + 13);
-    bctx.lineTo(cx - 9, cy2);
+    bctx.moveTo(dcx, dcy - 12);
+    bctx.lineTo(dcx + 9, dcy);
+    bctx.lineTo(dcx, dcy + 12);
+    bctx.lineTo(dcx - 9, dcy);
     bctx.closePath();
     bctx.fill();
-    bctx.fillStyle = '#ffffff';
-    bctx.beginPath();
-    bctx.moveTo(cx, cy2 - 6);
-    bctx.lineTo(cx + 4, cy2);
-    bctx.lineTo(cx, cy2 + 6);
-    bctx.lineTo(cx - 4, cy2);
-    bctx.closePath();
-    bctx.fill();
-    // Texto do selo (pequeno, sem banner gigante).
-    bctx.textAlign = 'left';
-    bctx.textBaseline = 'middle';
-    bctx.font = '900 27px "Chakra Petch", "Arial Black", sans-serif';
-    bctx.lineWidth = 4;
-    bctx.strokeStyle = strokeHex;
-    bctx.strokeText('APEX DROP BR', bx + 44, cy2 + 1);
-    bctx.fillStyle = textHex;
-    bctx.fillText('APEX DROP BR', bx + 44, cy2 + 1);
-
+    bctx.fillStyle = pal.dark;
+    bctx.font = '900 13px "Chakra Petch", "Arial Black", sans-serif';
     bctx.textAlign = 'center';
-    bctx.font = '700 13px "Chakra Petch", sans-serif';
-    bctx.fillStyle = accentHex;
-    bctx.fillText(subtitle, 256, 84);
+    bctx.textBaseline = 'middle';
+    bctx.fillText('A', dcx, dcy + 1);
+    bctx.textAlign = 'left';
+    bctx.font = '900 19px "Chakra Petch", "Arial Black", sans-serif';
+    bctx.fillStyle = 'rgba(0,0,0,0.35)';
+    bctx.fillText('APEX DROP BR', px + 45, dcy + 2);
+    bctx.fillStyle = '#ffffff';
+    bctx.fillText('APEX DROP BR', px + 44, dcy + 1);
+    if (pal.label) {
+      bctx.textAlign = 'center';
+      bctx.font = '800 13px "Chakra Petch", sans-serif';
+      bctx.fillStyle = pal.accent;
+      bctx.fillText(pal.label, W / 2, py + pillH + 16);
+    }
 
     const tex = finalizeTexture(bc, maxAnisotropy, 1, 1, true);
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -505,21 +648,42 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   };
 
   const barricades: Record<BarricadeSkinId, THREE.CanvasTexture> = {
-    apex_ice: makeBarricadeTexture('#7dd3fc', '#0284c7', '#0c4a6e', '#e0f2fe', '#ffffff', '#0369a1'),
-    ruby_ice: makeBarricadeTexture('#fca5a5', '#dc2626', '#7f1d1d', '#fee2e2', '#ffffff', '#7f1d1d'),
-    gold_ice: makeBarricadeTexture('#fde047', '#d97706', '#78350f', '#fef9c3', '#ffffff', '#713f12'),
-    obsidian_ice: makeBarricadeTexture('#c4b5fd', '#6d28d9', '#1e1b4b', '#ede9fe', '#f8fafc', '#312e81'),
-    crystal_ice: makeBarricadeTexture('#a5f3fc', '#06b6d4', '#164e63', '#ecfeff', '#ffffff', '#083344'),
-    ruptura_ice: makeBarricadeTexture('#e879f9', '#7e22ce', '#170f2e', '#f5d0fe', '#ffffff', '#3b0764'),
-    // Gelo Mestre (Passe Ruptura nível 15): cristal preto/vermelho com
-    // rachaduras de brasa e selo APEX DROP BR, como a referência do Gilberto.
-    mestre_ice: makeBarricadeTexture('#ef4444', '#991b1b', '#1a0505', '#fca5a5', '#ffffff', '#450a0a', 'GELO MESTRE'),
+    apex_ice: makeBarricadeTexture({
+      top: '#dcf4ff', upper: '#7fd4ff', mid: '#1ea7ec', deep: '#1473c4',
+      bottom: '#0a3f7d', accent: '#bfeaff', dark: '#06325e',
+    }),
+    crystal_ice: makeBarricadeTexture({
+      top: '#ecfeff', upper: '#a5f3fc', mid: '#22c8e5', deep: '#0891b2',
+      bottom: '#155e75', accent: '#cffafe', dark: '#083344',
+    }),
+    ruby_ice: makeBarricadeTexture({
+      top: '#fff1f2', upper: '#fda4af', mid: '#f43f5e', deep: '#be123c',
+      bottom: '#4c0519', accent: '#ffe4e6', dark: '#500f24',
+    }),
+    gold_ice: makeBarricadeTexture({
+      top: '#fffbeb', upper: '#fde68a', mid: '#f5a623', deep: '#b45309',
+      bottom: '#451a03', accent: '#fef3c7', dark: '#451a03',
+    }),
+    obsidian_ice: makeBarricadeTexture({
+      top: '#f5f3ff', upper: '#c4b5fd', mid: '#7c3aed', deep: '#3b1470',
+      bottom: '#150826', accent: '#ede9fe', dark: '#1e0a3c',
+    }),
+    ruptura_ice: makeBarricadeTexture({
+      top: '#fdf4ff', upper: '#f0abfc', mid: '#c026d3', deep: '#701a75',
+      bottom: '#1e0529', accent: '#fae8ff', dark: '#2b0636',
+    }),
+    // Gelo Mestre (Passe Ruptura nível 15): obsidiana preta com brasa
+    // vermelha — identidade preto/vermelho mantida, sem virar gelo azul.
+    mestre_ice: makeBarricadeTexture({
+      top: '#4a1010', upper: '#2a0707', mid: '#180404', deep: '#0d0202',
+      bottom: '#050101', accent: '#ff9a66', dark: '#000000',
+      ember: true, label: 'GELO MESTRE',
+    }),
   };
 
-  // A imagem /apex-drop-ice.jpg NÃO é mais colada por cima da textura da
-  // barricada: ela é uma foto chapada e era ela que deixava o gelo com
-  // cara de cartaz ("feioso"). O gelo agora é o cristal desenhado acima.
-  // O arquivo continua no public/ — ele é a miniatura do mapa no lobby.
+  // A imagem /apex-drop-ice.jpg NÃO é colada na barricada (foto chapada,
+  // cara de cartaz). O gelo é o cristal desenhado acima; o arquivo segue
+  // no public/ como miniatura do mapa no lobby.
 
   return {
     asphalt,
