@@ -126,7 +126,7 @@ export interface CharacterRig {
     handL: THREE.Bone;
     handR: THREE.Bone;
   };
-  glbBlend?: { crouch: number; aim: number; air: number; slide: number; swim: number; para: number };
+  glbBlend?: { crouch: number; aim: number; air: number; slide: number; swim: number; para: number; drive: number };
   /** 'kaykit' = esqueleto KayKit (Rogue/Bárbaro/Mago); 'human' = rig
    *  MakeHuman (humano realista); 'vinish' = rig vinish.dev (17 ossos,
    *  Paraquedista/Médica — os sinais dos offsets de pose mudam). */
@@ -1233,7 +1233,7 @@ export function attachCharacterGlb(rig: CharacterRig, appearanceInput?: Partial<
   rig.glbActions = actions;
   rig.glbCurrentClip = 'Idle';
   rig.glbBones = b;
-  rig.glbBlend = { crouch: 0, aim: 0, air: 0, slide: 0, swim: 0, para: 0 };
+  rig.glbBlend = { crouch: 0, aim: 0, air: 0, slide: 0, swim: 0, para: 0, drive: 0 };
   rig.glbKind = def.kind;
   rig.glbHumanAim = 0;
   // Base do quadril e repouso dos ossos (anti-acúmulo do humano, ver
@@ -1292,6 +1292,10 @@ export interface GlbPoseOpts {
   geloProgress: number;
   dropPhase: 'skydive' | 'parachute' | 'landed' | 'plane';
   swimming: boolean;
+  /** Dirigindo: sentado no banco, mãos no volante (2026-12-11). */
+  driving?: boolean;
+  /** Direção do veículo (-1..1) para inclinar braços/tronco. */
+  steer?: number;
   victory: boolean;
   victoryEmote: string;
   victoryT: number;
@@ -1310,13 +1314,15 @@ export interface GlbPoseOpts {
 export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt: number): void {
   if (!rig.glb || !rig.glbMixer || !rig.glbActions || !rig.glbBones) return;
   const bones = rig.glbBones;
-  const blend = rig.glbBlend || (rig.glbBlend = { crouch: 0, aim: 0, air: 0, slide: 0, swim: 0, para: 0 });
+  const blend = rig.glbBlend || (rig.glbBlend = { crouch: 0, aim: 0, air: 0, slide: 0, swim: 0, para: 0, drive: 0 });
   const damp = (v: number, target: number) => THREE.MathUtils.damp(v, target, 10, dt);
 
   // --- escolha do clip (clips baked do KayKit) ---
   let clip = 'Idle';
   let timeScale = 1;
-  if (opts.victory) {
+  if (opts.driving) {
+    clip = 'Idle';
+  } else if (opts.victory) {
     clip = 'Cheer';
   } else if (opts.dropPhase === 'skydive' || opts.dropPhase === 'parachute') {
     clip = 'Jump_Full_Short';
@@ -1380,12 +1386,13 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   rig.glbMixer.update(dt);
 
   // --- blends suaves (0..1) ---
-  blend.crouch = damp(blend.crouch, opts.crouching || opts.sliding ? 1 : 0);
-  blend.aim = damp(blend.aim, opts.dropPhase === 'landed' && !opts.swimming && !opts.victory ? 1 : 0);
-  blend.air = damp(blend.air, opts.airborne ? 1 : 0);
-  blend.slide = damp(blend.slide, opts.sliding ? 1 : 0);
-  blend.swim = damp(blend.swim, opts.swimming ? 1 : 0);
-  blend.para = damp(blend.para, opts.dropPhase === 'skydive' || opts.dropPhase === 'parachute' ? 1 : 0);
+  blend.drive = damp(blend.drive, opts.driving ? 1 : 0);
+  blend.crouch = damp(blend.crouch, !opts.driving && (opts.crouching || opts.sliding) ? 1 : 0);
+  blend.aim = damp(blend.aim, !opts.driving && opts.dropPhase === 'landed' && !opts.swimming && !opts.victory ? 1 : 0);
+  blend.air = damp(blend.air, !opts.driving && opts.airborne ? 1 : 0);
+  blend.slide = damp(blend.slide, !opts.driving && opts.sliding ? 1 : 0);
+  blend.swim = damp(blend.swim, !opts.driving && opts.swimming ? 1 : 0);
+  blend.para = damp(blend.para, !opts.driving && (opts.dropPhase === 'skydive' || opts.dropPhase === 'parachute') ? 1 : 0);
   const c = blend.crouch;
   const s = blend.slide;
 
@@ -1405,7 +1412,7 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   // rxR 0.55 / rzR 0.15 / rxL 0.7 / rzL -0.2 deixam as duas mãos na
   // frente do peito, na altura do peito, segurando o fuzil).
   const humanAnims = rig.glbKind === 'human' && !!rig.glbActions['1H_Ranged_Aiming'];
-  rig.glbHumanAim = THREE.MathUtils.damp(rig.glbHumanAim ?? 0, opts.aiming ? 1 : 0, 10, dt);
+  rig.glbHumanAim = THREE.MathUtils.damp(rig.glbHumanAim ?? 0, opts.aiming && !opts.driving ? 1 : 0, 10, dt);
   const humanAim = rig.glbKind === 'human' && !humanAnims ? rig.glbHumanAim : 0;
   if (humanAim > 0.01 && !opts.swimming && !opts.victory && opts.dropPhase === 'landed') {
     bones.armR.rotateX(0.55 * humanAim);
@@ -1496,6 +1503,35 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
     bones.kneeL.rotateX(0.25 * blend.swim);
     bones.kneeR.rotateX(0.25 * blend.swim);
     bones.spine.rotateX(0.5 * blend.swim);
+  }
+  // Dirigindo (2026-12-11, pedido do Gilberto: personagem VISÍVEL no
+  // carro): sentado — quadril desce, coxas para a frente, joelhos
+  // dobrados, tronco levemente inclinado e as duas mãos no volante.
+  // Sinais iguais aos do agachar/mira já medidos (vinish: braço
+  // invertido). A direção inclina tronco/braços para o lado da curva.
+  if (blend.drive > 0.01) {
+    const d = blend.drive;
+    const steer = THREE.MathUtils.clamp(opts.steer ?? 0, -1, 1);
+    if (rig.glbHipsUp) bones.hips.position.addScaledVector(rig.glbHipsUp, -0.3 * d);
+    else bones.hips.position.y -= 0.3 * d;
+    bones.legL.rotateX(-1.25 * d);
+    bones.legR.rotateX(-1.25 * d);
+    bones.kneeL.rotateX(1.3 * d);
+    bones.kneeR.rotateX(1.3 * d);
+    bones.spine.rotateX(0.1 * d * spineSign);
+    bones.spine.rotateZ(-steer * 0.08 * d);
+    bones.head.rotateX(-0.05 * d);
+    if (rig.glbKind === 'vinish') {
+      bones.armL.rotateX(-1.05 * d);
+      bones.armR.rotateX(-1.05 * d);
+      bones.armL.rotateZ(-0.42 * d + steer * 0.18 * d);
+      bones.armR.rotateZ(0.42 * d + steer * 0.18 * d);
+    } else {
+      bones.armL.rotateX(0.85 * d);
+      bones.armR.rotateX(0.85 * d);
+      bones.armL.rotateZ(-0.28 * d + steer * 0.15 * d);
+      bones.armR.rotateZ(0.28 * d + steer * 0.15 * d);
+    }
   }
   // Vitória: o clip Cheer já dança; só um pulinho extra no quadril.
   if (opts.victory) {

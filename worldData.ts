@@ -2753,32 +2753,11 @@ export function resolveCircleWallCollision(
   const world = getMapWorld(mapId);
   let rx = x;
   let rz = z;
-  for (const w of world.wallColliders) {
-    const closestX = Math.max(w.minX, Math.min(rx, w.maxX));
-    const closestZ = Math.max(w.minZ, Math.min(rz, w.maxZ));
-    const dx = rx - closestX;
-    const dz = rz - closestZ;
-    const distSq = dx * dx + dz * dz;
-    if (distSq < radius * radius) {
-      const dist = Math.sqrt(distSq);
-      if (dist > 0.0001) {
-        const push = radius - dist;
-        rx += (dx / dist) * push;
-        rz += (dz / dist) * push;
-      } else {
-        const penLeft = Math.abs(rx - w.minX);
-        const penRight = Math.abs(w.maxX - rx);
-        const penTop = Math.abs(rz - w.minZ);
-        const penBot = Math.abs(w.maxZ - rz);
-        const minPen = Math.min(penLeft, penRight, penTop, penBot);
-        if (minPen === penLeft) rx = w.minX - radius;
-        else if (minPen === penRight) rx = w.maxX + radius;
-        else if (minPen === penTop) rz = w.minZ - radius;
-        else rz = w.maxZ + radius;
-      }
-    }
-  }
-
+  // 3 passadas (2026-12-11, NPC atravessando parede): empurrar para fora
+  // de um colisor pode jogar o círculo para dentro de outro (quina,
+  // batente de porta, blocos sobrepostos da Base Aérea) e a passada
+  // única nunca rechecava — sobrava penetração residual de até 0,45 m.
+  for (let pass = 0; pass < 3; pass++) {
   // Rock boulder collisions
   for (const rk of world.worldProps.rocks) {
     const minDist = radius + rk.scale * 0.85;
@@ -2808,6 +2787,52 @@ export function resolveCircleWallCollision(
       rz += (dz / dist) * push;
     }
   }
+
+  // Barris e caixas do cenário são sólidos (2026-12-11): antes não
+  // tinham colisor nenhum e o NPC (e o jogador) atravessava. Cone é
+  // pequeno e continua atravessável. Veículo (raio grande) também bate.
+  for (const pr of world.propSpawns) {
+    if (pr.kind === 'cone') continue;
+    const minDist = radius + (pr.kind === 'crate' ? 0.52 : 0.42);
+    const dx = rx - pr.x;
+    const dz = rz - pr.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < minDist * minDist && distSq > 0.0001) {
+      const dist = Math.sqrt(distSq);
+      const push = minDist - dist;
+      rx += (dx / dist) * push;
+      rz += (dz / dist) * push;
+    }
+  }
+  // Paredes por ÚLTIMO em cada passada: empurrão de pedra/árvore/
+  // caixa nunca pode deixar o círculo dentro da parede.
+  for (const w of world.wallColliders) {
+    const closestX = Math.max(w.minX, Math.min(rx, w.maxX));
+    const closestZ = Math.max(w.minZ, Math.min(rz, w.maxZ));
+    const dx = rx - closestX;
+    const dz = rz - closestZ;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < radius * radius) {
+      const dist = Math.sqrt(distSq);
+      if (dist > 0.0001) {
+        const push = radius - dist;
+        rx += (dx / dist) * push;
+        rz += (dz / dist) * push;
+      } else {
+        const penLeft = Math.abs(rx - w.minX);
+        const penRight = Math.abs(w.maxX - rx);
+        const penTop = Math.abs(rz - w.minZ);
+        const penBot = Math.abs(w.maxZ - rz);
+        const minPen = Math.min(penLeft, penRight, penTop, penBot);
+        if (minPen === penLeft) rx = w.minX - radius;
+        else if (minPen === penRight) rx = w.maxX + radius;
+        else if (minPen === penTop) rz = w.minZ - radius;
+        else rz = w.maxZ + radius;
+      }
+    }
+  }
+
+  } // fim das 3 passadas
 
   // Clamp inside playable perimeter (coastline on Ilha Aurora / sandstone canyon rim on Cânion Rubro)
   const r = Math.hypot(rx, rz);

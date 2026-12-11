@@ -3,6 +3,10 @@ import {
   ArrowLeftRight,
   ArrowUp,
   Car,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUp,
   Crosshair,
   HeartPulse,
   Package,
@@ -31,6 +35,16 @@ export function MobileControls({
 }: MobileControlsProps) {
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [firingBtn, setFiringBtn] = useState(false);
+  // HUD de carro (2026-12-11): pedais/direção/freio de mão touch.
+  const [vehCtl, setVehCtl] = useState({ throttle: 0, steer: 0, brake: false });
+  const vehCtlRef = useRef(vehCtl);
+  const applyVehCtl = (next: { throttle: number; steer: number; brake: boolean }) => {
+    vehCtlRef.current = next;
+    setVehCtl(next);
+    engine?.setVehicleTouchControl(next.throttle, next.steer, next.brake);
+  };
+  const pressVeh = (patch: Partial<{ throttle: number; steer: number; brake: boolean }>) =>
+    applyVehCtl({ ...vehCtlRef.current, ...patch });
   const joyTouchId = useRef<number | null>(null);
   const joyOrigin = useRef({ x: 0, y: 0 });
   const lookTouchId = useRef<number | null>(null);
@@ -45,6 +59,13 @@ export function MobileControls({
       fireMouseActive.current = false;
       setFiringBtn(false);
       engine?.setMobileFire(false);
+      engine?.setMobileMove(0, 0);
+      setKnob({ x: 0, y: 0 });
+    } else {
+      // Saiu do carro: nenhum pedal pode ficar preso.
+      vehCtlRef.current = { throttle: 0, steer: 0, brake: false };
+      setVehCtl(vehCtlRef.current);
+      engine?.setVehicleTouchControl(0, 0, false);
     }
   }, [hud.inVehicleId, engine]);
 
@@ -80,6 +101,7 @@ export function MobileControls({
       fireMouseActive.current = false;
       engine?.setMobileFire(false);
       engine?.setMobileMove(0, 0);
+      engine?.setVehicleTouchControl(0, 0, false);
     };
   }, [engine]);
 
@@ -251,7 +273,9 @@ export function MobileControls({
         onTouchCancel={handleLookEnd}
       />
 
-      {/* Original Octagonal Gimbal Thumbstick */}
+      {/* Original Octagonal Gimbal Thumbstick (some no carro: quem
+          dirige são os pedais/direção do HUD de veículo) */}
+      {!hud.inVehicleId && (
       <div
         style={posStyle('joystick')}
         className="pointer-events-auto absolute z-10 flex h-28 w-28 sm:h-30 sm:w-30 items-center justify-center touch-none select-none"
@@ -295,6 +319,7 @@ export function MobileControls({
           </div>
         </div>
       </div>
+      )}
 
       {hud.dropPhase === 'skydive' ? (
         <button
@@ -321,22 +346,100 @@ export function MobileControls({
           <span>PARAQUEDAS</span>
         </button>
       ) : hud.dropPhase !== 'landed' ? null : hud.inVehicleId ? (
-        <button
-          type="button"
-          style={posStyle('exitVehicle')}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
-          onTouchEnd={(e) => e.stopPropagation()}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            engine?.triggerAction('interact');
-          }}
-          className="clip-hud-chamfer pointer-events-auto absolute z-10 flex h-12 items-center gap-2 border border-white/25 bg-[#070a10]/88 px-5 font-display text-xs font-bold tracking-wider text-white backdrop-blur-md touch-none select-none cursor-pointer"
-        >
-          <Car className="h-4 w-4" style={{ color: accentHex }} />
-          SAIR
-        </button>
+        <>
+          {/* HUD de carro (2026-12-11, pedido do Gilberto — layout de
+              veículo estilo battle royale mobile, arte 100% Apex):
+              direção à esquerda, pedais à direita, freio de mão e
+              SAIR. Velocidade/HP ficam no medidor do GameHud. Todos
+              os botões são pressionar-e-segurar e aceitam multitouch
+              (acelerar + virar ao mesmo tempo). */}
+          <div className="pointer-events-none absolute bottom-24 left-3 z-20 flex items-end gap-2.5 sm:bottom-28 sm:left-5">
+            <button
+              type="button"
+              aria-label="Virar à esquerda"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); pressVeh({ steer: -1 }); }}
+              onPointerUp={(e) => { e.stopPropagation(); if (vehCtlRef.current.steer < 0) pressVeh({ steer: 0 }); }}
+              onPointerCancel={() => { if (vehCtlRef.current.steer < 0) pressVeh({ steer: 0 }); }}
+              className={`clip-hud-oct pointer-events-auto flex h-16 w-16 sm:h-18 sm:w-18 flex-col items-center justify-center border backdrop-blur-md touch-none select-none cursor-pointer transition-all ${vehCtl.steer < 0 ? 'scale-95 text-slate-950' : 'border-white/30 bg-[#070a10]/82 text-white'}`}
+              style={vehCtl.steer < 0 ? { backgroundColor: accentHex, borderColor: accentHex } : undefined}
+            >
+              <ChevronLeft className="h-8 w-8" />
+              <span className="font-display text-[8px] font-extrabold tracking-widest">ESQ</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Virar à direita"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); pressVeh({ steer: 1 }); }}
+              onPointerUp={(e) => { e.stopPropagation(); if (vehCtlRef.current.steer > 0) pressVeh({ steer: 0 }); }}
+              onPointerCancel={() => { if (vehCtlRef.current.steer > 0) pressVeh({ steer: 0 }); }}
+              className={`clip-hud-oct pointer-events-auto flex h-16 w-16 sm:h-18 sm:w-18 flex-col items-center justify-center border backdrop-blur-md touch-none select-none cursor-pointer transition-all ${vehCtl.steer > 0 ? 'scale-95 text-slate-950' : 'border-white/30 bg-[#070a10]/82 text-white'}`}
+              style={vehCtl.steer > 0 ? { backgroundColor: accentHex, borderColor: accentHex } : undefined}
+            >
+              <ChevronRight className="h-8 w-8" />
+              <span className="font-display text-[8px] font-extrabold tracking-widest">DIR</span>
+            </button>
+          </div>
+
+          <div className="pointer-events-none absolute bottom-24 right-3 z-20 flex items-end gap-2.5 sm:bottom-28 sm:right-5">
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                aria-label="Freio de mão"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); pressVeh({ brake: true }); }}
+                onPointerUp={(e) => { e.stopPropagation(); pressVeh({ brake: false }); }}
+                onPointerCancel={() => pressVeh({ brake: false })}
+                className={`clip-hud-chamfer-sm pointer-events-auto flex h-11 w-16 flex-col items-center justify-center border backdrop-blur-md touch-none select-none cursor-pointer transition-all ${vehCtl.brake ? 'scale-95 border-rose-300 bg-rose-500 text-white' : 'border-rose-400/60 bg-[#1a070b]/85 text-rose-200'}`}
+              >
+                <span className="font-display text-[9px] font-extrabold tracking-wider leading-none">FREIO</span>
+                <span className="font-display text-[8px] font-bold tracking-widest leading-none mt-0.5">DE MÃO</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Frear ou dar ré"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); pressVeh({ throttle: -1 }); }}
+                onPointerUp={(e) => { e.stopPropagation(); if (vehCtlRef.current.throttle < 0) pressVeh({ throttle: 0 }); }}
+                onPointerCancel={() => { if (vehCtlRef.current.throttle < 0) pressVeh({ throttle: 0 }); }}
+                className={`clip-hud-chamfer pointer-events-auto flex h-20 w-16 sm:h-24 sm:w-18 flex-col items-center justify-center border backdrop-blur-md touch-none select-none cursor-pointer transition-all ${vehCtl.throttle < 0 ? 'scale-95 border-rose-300 bg-rose-500 text-white' : 'border-white/30 bg-[#070a10]/82 text-white'}`}
+              >
+                <ChevronDown className="h-7 w-7" />
+                <span className="font-display text-[9px] font-extrabold tracking-wider">FREIO/RÉ</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              aria-label="Acelerar"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); pressVeh({ throttle: 1 }); }}
+              onPointerUp={(e) => { e.stopPropagation(); if (vehCtlRef.current.throttle > 0) pressVeh({ throttle: 0 }); }}
+              onPointerCancel={() => { if (vehCtlRef.current.throttle > 0) pressVeh({ throttle: 0 }); }}
+              className={`clip-hud-chamfer pointer-events-auto flex h-28 w-18 sm:h-32 sm:w-20 flex-col items-center justify-center border backdrop-blur-md touch-none select-none cursor-pointer transition-all ${vehCtl.throttle > 0 ? 'scale-95 text-slate-950' : 'border-white/30 bg-[#070a10]/82 text-white'}`}
+              style={vehCtl.throttle > 0 ? { backgroundColor: accentHex, borderColor: accentHex } : { borderColor: `${accentHex}99` }}
+            >
+              <ChevronsUp className="h-9 w-9" />
+              <span className="font-display text-[10px] font-extrabold tracking-wider">ACELERAR</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              engine?.triggerAction('interact');
+            }}
+            className="clip-hud-chamfer pointer-events-auto absolute right-3 top-[38%] z-20 flex h-12 items-center gap-2 border border-white/25 bg-[#070a10]/88 px-5 font-display text-xs font-bold tracking-wider text-white backdrop-blur-md touch-none select-none cursor-pointer sm:right-5"
+          >
+            <Car className="h-4 w-4" style={{ color: accentHex }} />
+            SAIR
+          </button>
+        </>
       ) : (
         <>
           {/* Context Loot / Enter Vehicle Button */}

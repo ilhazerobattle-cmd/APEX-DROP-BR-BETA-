@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint, resolveCircleWallCollision, isInsideHousePad } from './terrain.js';
+import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint, resolveCircleWallCollision, resolveCircleBarricades, isInsideHousePad } from './terrain.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist');
@@ -1057,13 +1057,42 @@ class Match {
         if (d > 1.5) {
           const speed = bot.state === 'flee' ? 6.2 : bot.state === 'chase' ? 5.6 : bot.state === 'combat' ? 3.0 : 3.4;
           const prevX = bot.x, prevZ = bot.z;
-          bot.x += (dx / d) * speed * dt;
-          bot.z += (dz / d) * speed * dt;
-          // Colisão com paredes (2026-12-11): a MESMA do jogador
-          // (resolveCircleWallCollision) — antes o bot atravessava as
-          // casas porque o servidor nunca aplicava colisão nele.
-          const res = resolveCircleWallCollision(bot.x, bot.z, 0.45, false, this.mapId);
-          bot.x = res.x; bot.z = res.z;
+          // Colisão sólida do NPC (2026-12-11, 2ª vez que o Gilberto
+          // pede): movimento em SUBPASSOS de no máximo 0,15 m com
+          // colisão em cada um — um passo único de 0,62 m (fuga a
+          // 6,2 m/s no tick de 100 ms) podia passar do meio da parede
+          // fina (0,44 m) e o empurrão jogava o bot para o outro lado.
+          // Em cada subpasso: parede (a MESMA do jogador), gelo
+          // (barricada — antes o bot atravessava o gelo, o jogador
+          // não) e carros estacionados (antes atravessava o carro).
+          const stepLen = speed * dt;
+          const subSteps = Math.max(1, Math.ceil(stepLen / 0.15));
+          let res = { x: bot.x, z: bot.z };
+          for (let ss = 0; ss < subSteps; ss++) {
+            bot.x += (dx / d) * (stepLen / subSteps);
+            bot.z += (dz / d) * (stepLen / subSteps);
+            res = resolveCircleWallCollision(bot.x, bot.z, 0.45, false, this.mapId);
+            bot.x = res.x; bot.z = res.z;
+            if (this.barricades.length) {
+              const rb = resolveCircleBarricades(bot.x, bot.z, 0.45, this.barricades);
+              bot.x = rb.x; bot.z = rb.z;
+            }
+            for (const veh of this.vehicles) {
+              if (veh.hp <= 0) continue;
+              const minDist = 0.45 + (veh.type === 'buggy' ? 1.0 : 1.7);
+              const vdx = bot.x - veh.x, vdz = bot.z - veh.z;
+              const vdSq = vdx * vdx + vdz * vdz;
+              if (vdSq < minDist * minDist && vdSq > 0.0001) {
+                const vd = Math.sqrt(vdSq);
+                bot.x += (vdx / vd) * (minDist - vd);
+                bot.z += (vdz / vd) * (minDist - vd);
+              }
+            }
+            // Empurrão de gelo/carro pode jogar de volta na parede:
+            // resolve a parede de novo para fechar o subpasso limpo.
+            res = resolveCircleWallCollision(bot.x, bot.z, 0.45, false, this.mapId);
+            bot.x = res.x; bot.z = res.z;
+          }
           // Travado? O que ele andou é bem menos do que queria andar:
           // marca um ponto de deslize na lateral da parede.
           const moved = Math.hypot(bot.x - prevX, bot.z - prevZ);
@@ -1465,6 +1494,16 @@ class Match {
           v.speed = msg.brake ? 0 : speed;
           v.x = clamp(v.x - Math.sin(v.yaw) * v.speed * dt, -236, 236);
           v.z = clamp(v.z - Math.cos(v.yaw) * v.speed * dt, -236, 236);
+          // Carro também é sólido (2026-12-11): o servidor não aplicava
+          // colisão nenhuma no veículo e ele atravessava casa/parede.
+          const vRadius = v.type === 'buggy' ? 0.9 : 1.5;
+          const vRes = resolveCircleWallCollision(v.x, v.z, vRadius, true, this.mapId);
+          if (Math.hypot(vRes.x - v.x, vRes.z - v.z) > 0.01) v.speed *= 0.4;
+          v.x = vRes.x; v.z = vRes.z;
+          if (this.barricades.length) {
+            const vRb = resolveCircleBarricades(v.x, v.z, vRadius, this.barricades);
+            v.x = vRb.x; v.z = vRb.z;
+          }
           v.y = this.gh(v.x, v.z);
           me.x = v.x; me.z = v.z; me.y = v.y;
           break;

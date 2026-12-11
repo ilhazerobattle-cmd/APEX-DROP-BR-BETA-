@@ -35,6 +35,7 @@ import {
 import type { RankedMatchResult } from './ranked.ts';
 import {
   PERF_TIERS,
+  ULTRA_GRAPHICS,
   lowerPerfTier,
   perfTierForQuality,
   type PerfTier,
@@ -569,6 +570,7 @@ export class BattleRoyaleEngine {
   private mapWorldGen = 0;
   private shadowUpdateMs = 130;
   private fogDensityMul = 1.0;
+  private currentAnisotropy = 0;
   // Auto-degrade de nível: janelas seguidas de FPS baixo com o
   // dynamicScale já no piso. Só desce até degradeFloorTier (um nível
   // abaixo do nível inicial) — nunca desce sozinho até o Leve.
@@ -772,6 +774,11 @@ export class BattleRoyaleEngine {
   private mouseFireDown = false;
   private mobileMoveX = 0;
   private mobileMoveY = 0;
+  // HUD de carro (2026-12-11): pedais/direção/freio de mão touch,
+  // separados do analógico a pé. Zerados ao sair do veículo.
+  private vehicleTouchThrottle = 0;
+  private vehicleTouchSteer = 0;
+  private vehicleTouchBrake = false;
   private mobileFireDown = false;
   private pendingShot = false;
   private pointerLocked = false;
@@ -972,10 +979,13 @@ export class BattleRoyaleEngine {
     // Alto/Ultra/Realista paga aniso 4 nas texturas procedurais; no
     // Médio/Leve é 1 (menos banda de textura no Adreno fraco).
     const maxAniso =
-      this.quality === 'high' || this.quality === 'ultra' || this.quality === 'realistic'
-        ? Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
-        : 1;
+      this.quality === 'ultra' || this.quality === 'realistic'
+        ? Math.min(ULTRA_GRAPHICS.anisotropy, this.renderer.capabilities.getMaxAnisotropy())
+        : this.quality === 'high'
+          ? Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
+          : 1;
     this.textures = createProceduralTextures(maxAniso);
+    this.currentAnisotropy = maxAniso;
 
     this.skyUniforms = {
       cloudColor: { value: new THREE.Color(0xffffff) },
@@ -2799,6 +2809,7 @@ export class BattleRoyaleEngine {
     const viewH = Math.max(240, Math.floor(rect.height || window.innerHeight));
 
     const isRealistic = this.quality === 'realistic';
+    const isUltra = this.quality === 'ultra';
     // Níveis de Desempenho (perfTiers.ts): TODOS os parâmetros de render
     // vêm da tabela PERF_TIERS — nada de número mágico espalhado aqui.
     // 'ultra'/'realistic' usam a base do Alto e ganham os extras antigos.
@@ -2815,7 +2826,7 @@ export class BattleRoyaleEngine {
     // entrar na partida (welcome) e ao voltar ao lobby (leaveToLobby)
     // esta função roda de novo e troca a escala.
     const qualityResScale =
-      isRealistic || this.quality === 'ultra' || this.inLobby ? 1.0 : spec.resScale;
+      isRealistic || isUltra || this.inLobby ? 1.0 : spec.resScale;
     const effectiveScale =
       qualityResScale *
       (this.autoOptimize && !isRealistic && !this.inLobby ? this.dynamicScale : 1.0);
@@ -2836,11 +2847,11 @@ export class BattleRoyaleEngine {
       const baseDpr =
         isRealistic
           ? Math.min(window.devicePixelRatio || 1, 2.0)
-          : this.quality === 'ultra'
-          ? Math.min(window.devicePixelRatio || 1, 1.75)
+          : isUltra
+          ? Math.min(window.devicePixelRatio || 1, ULTRA_GRAPHICS.maxPixelRatio)
           : spec.maxPixelRatio;
       const resScaleFactor =
-        isRealistic || this.quality === 'ultra' || this.inLobby ? 1 : spec.resScale;
+        isRealistic || isUltra || this.inLobby ? 1 : spec.resScale;
       const dpr = Math.max(
         0.5,
         baseDpr *
@@ -2858,24 +2869,36 @@ export class BattleRoyaleEngine {
     if (this.isSoftwareGl || this.quality === 'low') {
       this.renderer.domElement.style.filter = '';
     } else {
-      this.renderer.domElement.style.filter = spec.saturation;
+      // Ultra: cores mais vivas que o Alto (1,16 contra 1,12).
+      this.renderer.domElement.style.filter = isUltra ? ULTRA_GRAPHICS.saturation : spec.saturation;
     }
+    this.renderer.toneMappingExposure = isUltra ? ULTRA_GRAPHICS.toneMappingExposure : 1.05;
     // Nível Leve: encurta a distância de visão para desenhar menos mundo
     // por frame; partículas também caem (tabela PERF_TIERS).
-    this.camera.far = spec.farPlane;
-    this.particleScale =
-      isRealistic || this.quality === 'ultra' ? 1.0 : spec.particleScale;
-    this.fogDensityMul = isRealistic ? 1.08 : spec.fogDensityMul;
-    this.shadowUpdateMs = spec.shadowUpdateMs;
-    this.propCullDistance = spec.propCullDistance;
-    this.lootCullDistance = spec.lootCullDistance;
+    // Ultra enxerga mais longe e com névoa mais leve que o Alto
+    // (800 m contra 650 m), com mais partículas (1,25× contra 0,9×) e
+    // sombra atualizando mais vezes por segundo.
+    this.camera.far = isUltra ? ULTRA_GRAPHICS.farPlane : spec.farPlane;
+    this.particleScale = isUltra
+      ? ULTRA_GRAPHICS.particleScale
+      : isRealistic
+        ? 1.0
+        : spec.particleScale;
+    this.fogDensityMul = isUltra
+      ? ULTRA_GRAPHICS.fogDensityMul
+      : isRealistic
+        ? 1.08
+        : spec.fogDensityMul;
+    this.shadowUpdateMs = isUltra ? ULTRA_GRAPHICS.shadowUpdateMs : spec.shadowUpdateMs;
+    this.propCullDistance = isUltra ? Infinity : spec.propCullDistance;
+    this.lootCullDistance = isUltra ? Infinity : spec.lootCullDistance;
     // Sem culling no Alto: restaura na hora qualquer prop escondido.
     if (!Number.isFinite(this.propCullDistance)) this.restoreCulledProps();
     if (!Number.isFinite(this.lootCullDistance)) this.restoreCulledLoot();
     this.camera.updateProjectionMatrix();
 
     // Realistic ocean & reflection intensity (weather lighting/fog handled smoothly by stepWeatherVisuals)
-    this.scene.environmentIntensity = isRealistic ? 1.25 : 1.0;
+    this.scene.environmentIntensity = isRealistic ? 1.25 : isUltra ? ULTRA_GRAPHICS.environmentIntensity : 1.0;
     if (this.sunLight) {
       // Sombra do lobby: câmera apertada no diorama (±24 m em vez dos
       // ±88 m da partida) — o mesmo mapa de 1024 vira texel ~3,7× mais
@@ -2884,8 +2907,8 @@ export class BattleRoyaleEngine {
       // (compensa parte do DPR maior do lobby). Raio maior suaviza a
       // borda no PCF. Na partida volta ±88 / raio 1,0 (snap anti-flicker
       // usa esses limites). Sem recompilar material: só projeção.
-      this.sunLight.shadow.radius = isRealistic ? 2.6 : this.inLobby ? 2.4 : 1.0;
-      const shadowExtent = this.inLobby ? 24 : 88;
+      this.sunLight.shadow.radius = isRealistic ? 2.6 : isUltra ? 2.2 : this.inLobby ? 2.4 : 1.0;
+      const shadowExtent = this.inLobby ? 24 : isUltra ? ULTRA_GRAPHICS.shadowExtent : 88;
       const shadowCam = this.sunLight.shadow.camera;
       if (shadowCam.right !== shadowExtent) {
         shadowCam.left = -shadowExtent;
@@ -2897,8 +2920,8 @@ export class BattleRoyaleEngine {
       }
     }
     if (this.oceanMat) {
-      this.oceanMat.roughness = isRealistic ? 0.11 : 0.22;
-      this.oceanMat.metalness = isRealistic ? 0.56 : 0.38;
+      this.oceanMat.roughness = isRealistic ? 0.11 : isUltra ? 0.14 : 0.22;
+      this.oceanMat.metalness = isRealistic ? 0.56 : isUltra ? 0.5 : 0.38;
     }
 
     if (!this.isSoftwareGl) {
@@ -2906,7 +2929,7 @@ export class BattleRoyaleEngine {
       // Alto 2048. Antes o Médio não tinha sombra nenhuma; agora tem,
       // mas com atualização limitada (250 ms) para não pesar no Moto G9.
       const wantShadows =
-        isRealistic || this.quality === 'ultra' || spec.shadowMapSize > 0;
+        isRealistic || isUltra || spec.shadowMapSize > 0;
       this.renderer.shadowMap.enabled = wantShadows;
       // Tipo de sombra por nível (otimização de gráficos 2026-12-11):
       // PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF (4 taps
@@ -2914,7 +2937,7 @@ export class BattleRoyaleEngine {
       // recompilar os materiais (needsUpdate), então só faz quando o
       // tipo muda de fato (troca de nível é rara — sem custo por frame).
       const wantShadowType =
-        isRealistic || this.quality === 'ultra' || this.perfTier === 'alto'
+        isRealistic || isUltra || this.perfTier === 'alto'
           ? THREE.PCFSoftShadowMap
           : THREE.PCFShadowMap;
       if (this.renderer.shadowMap.type !== wantShadowType) {
@@ -2929,20 +2952,20 @@ export class BattleRoyaleEngine {
           }
         });
       }
-      const useBump = isRealistic || this.quality === 'high' || this.quality === 'ultra';
+      const useBump = isRealistic || this.quality === 'high' || isUltra;
       if (this.terrainMat) {
-        this.terrainMat.bumpScale = isRealistic ? 0.44 : useBump ? 0.24 : 0;
-        this.terrainMat.roughness = isRealistic ? 0.88 : 0.94;
+        this.terrainMat.bumpScale = isRealistic ? 0.44 : isUltra ? 0.34 : useBump ? 0.24 : 0;
+        this.terrainMat.roughness = isRealistic ? 0.88 : isUltra ? 0.9 : 0.94;
       }
-      if (this.rockMat) this.rockMat.bumpScale = isRealistic ? 0.3 : useBump ? 0.14 : 0;
+      if (this.rockMat) this.rockMat.bumpScale = isRealistic ? 0.3 : isUltra ? 0.2 : useBump ? 0.14 : 0;
 
-      const targetMapSize = isRealistic
-        ? 2048
-        : this.quality === 'ultra'
-        ? this.autoOptimize
-          ? 1024
-          : 1536
-        : spec.shadowMapSize;
+      // Ultra: sombra 3072 (antes caía para 1024/1536 — pior que os
+      // 2048 do Alto; era o motivo do Ultra não parecer mais bonito).
+      const targetMapSize = isUltra
+        ? ULTRA_GRAPHICS.shadowMapSize
+        : isRealistic
+          ? 2048
+          : spec.shadowMapSize;
       // Leve tem shadowMapSize 0 (sombras OFF): não redimensiona o mapa.
       if (targetMapSize > 0 && this.sunLight.shadow.mapSize.width !== targetMapSize) {
         this.sunLight.shadow.mapSize.set(targetMapSize, targetMapSize);
@@ -2952,6 +2975,44 @@ export class BattleRoyaleEngine {
         }
       }
       this.renderer.shadowMap.needsUpdate = true;
+    }
+    // Anisotropia acompanha a troca de qualidade (as texturas nascem no
+    // construtor com o nível de abertura): Ultra/Realista 8, Alto 4,
+    // Médio/Leve 1. Só mexe quando o valor muda.
+    const wantAniso = this.isSoftwareGl
+      ? 1
+      : Math.min(
+          isUltra || isRealistic ? ULTRA_GRAPHICS.anisotropy : this.quality === 'high' ? 4 : 1,
+          this.renderer.capabilities.getMaxAnisotropy()
+        );
+    if (this.currentAnisotropy !== wantAniso) {
+      this.currentAnisotropy = wantAniso;
+      const seen = new Set<THREE.Texture>();
+      const applyAniso = (tex: THREE.Texture | null | undefined) => {
+        if (!tex || seen.has(tex)) return;
+        seen.add(tex);
+        tex.anisotropy = wantAniso;
+        tex.needsUpdate = true;
+      };
+      for (const tex of Object.values(this.textures)) {
+        if (tex && typeof tex === 'object' && 'isTexture' in tex) applyAniso(tex as THREE.Texture);
+        else if (tex && typeof tex === 'object') {
+          for (const sub of Object.values(tex as Record<string, unknown>)) {
+            if (sub && typeof sub === 'object' && 'isTexture' in sub) applyAniso(sub as THREE.Texture);
+          }
+        }
+      }
+      this.scene.traverse((o) => {
+        const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[] | undefined;
+        const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+        for (const m of mats) {
+          applyAniso(m.map);
+          applyAniso(m.bumpMap);
+          applyAniso(m.roughnessMap);
+          applyAniso(m.metalnessMap);
+          applyAniso(m.emissiveMap);
+        }
+      });
     }
   }
 
@@ -3753,6 +3814,14 @@ export class BattleRoyaleEngine {
     this.mobileMoveY = y;
   }
 
+  /** HUD de carro: acelerador (+1), freio/ré (-1), direção (-1..1) e
+   *  freio de mão, vindos dos botões touch (pressionar e segurar). */
+  public setVehicleTouchControl(throttle: number, steer: number, brake: boolean): void {
+    this.vehicleTouchThrottle = THREE.MathUtils.clamp(throttle, -1, 1);
+    this.vehicleTouchSteer = THREE.MathUtils.clamp(steer, -1, 1);
+    this.vehicleTouchBrake = brake;
+  }
+
   public addLookDelta(dx: number, dy: number): void {
     const sens = this.adsActive
       ? 0.0042 * SCOPES[this.activeScope].sensMultiplier
@@ -4219,7 +4288,7 @@ export class BattleRoyaleEngine {
       } else if (p.id !== this.localId) {
         updateCharacterNameplate(rig, p.name, p.isBot, p.clanTag, p.clanColor);
       }
-      rig.group.visible = p.alive && !p.inVehicleId;
+      rig.group.visible = p.alive; // dirigindo também aparece (sentado no banco)
       // Só troca a arma se houver uma no slot ativo: sem arma, o
       // personagem fica de mãos vazias (estilo Free Fire).
       const activeWeaponId = p.weapons[p.activeSlot]?.weaponId;
@@ -4831,12 +4900,12 @@ export class BattleRoyaleEngine {
       const fwd =
         (this.keys.has(b.moveForward) || this.keys.has('ArrowUp') ? 1 : 0) -
         (this.keys.has(b.moveBack) || this.keys.has('ArrowDown') ? 1 : 0) -
-        this.mobileMoveY - this.gamepadMoveY;
+        this.mobileMoveY - this.gamepadMoveY + this.vehicleTouchThrottle;
       const steer =
         (this.keys.has(b.moveRight) || this.keys.has('ArrowRight') ? 1 : 0) -
         (this.keys.has(b.moveLeft) || this.keys.has('ArrowLeft') ? 1 : 0) +
-        this.mobileMoveX + this.gamepadMoveX;
-      const brake = this.keys.has(b.jump);
+        this.mobileMoveX + this.gamepadMoveX + this.vehicleTouchSteer;
+      const brake = this.keys.has(b.jump) || this.vehicleTouchBrake;
 
       if (now - this.lastNetSendAt > 50) {
         this.lastNetSendAt = now;
@@ -5173,6 +5242,58 @@ export class BattleRoyaleEngine {
     }
   }
 
+  /** Banco do motorista (2026-12-11): posição do personagem sentado no
+   *  veículo, seguindo o rig do carro (posição/rotação suavizadas).
+   *  O modelo do carro olha para +Z local (rodas front em +Z, esquerda
+   *  em +X); o personagem gira yaw+PI para olhar para a frente do
+   *  carro. O Y deixa tronco/cabeça acima da linha da janela — os
+   *  carros GLB são malha única opaca, então sentado "dentro" ele
+   *  sumiria atrás da carroceria (era o defeito: rig escondido). */
+  // NPC sólido também no DESENHO (2026-12-11): a posição do servidor já
+  // é legal, mas a interpolação (damp) corta a esquina da parede e o
+  // batente da porta — medido: 0,28% dos frames com o corpo até 0,30 m
+  // dentro da parede. Resolve a posição renderizada contra parede e
+  // gelo igual ao jogador, então o NPC nunca aparece atravessando.
+  private resolveRenderedNpc(rig: { group: THREE.Group }) {
+    const g = rig.group.position;
+    const res = resolveCircleWallCollision(g.x, g.z, 0.45, false, this.activeMapId);
+    g.x = res.x; g.z = res.z;
+    const bars = this.latestSnapshot?.barricades || [];
+    if (bars.length) {
+      const rb = resolveCircleBarricades(g.x, g.z, 0.45, bars as never);
+      g.x = rb.x; g.z = rb.z;
+    }
+  }
+
+  private driverSeatTransform(p: PlayerNetState): { x: number; y: number; z: number; yaw: number; steer: number } | null {
+    if (!p.inVehicleId) return null;
+    const veh = this.latestSnapshot?.vehicles.find((v) => v.id === p.inVehicleId);
+    const vRig = this.vehicleRigs.get(p.inVehicleId);
+    const type = veh?.type ?? 'sedan';
+    const seat: Record<string, { x: number; y: number; z: number }> = {
+      suv: { x: 0.4, y: 0.34, z: 0.02 },
+      sedan: { x: 0.38, y: 0.3, z: 0.02 },
+      sport: { x: 0.38, y: 0.28, z: 0.0 },
+      pickup: { x: 0.4, y: 0.4, z: 0.18 },
+      jeep: { x: 0.46, y: 0.44, z: 0.12 },
+      buggy: { x: 0, y: 0.22, z: -0.18 },
+    };
+    const off = seat[type] ?? seat.sedan;
+    const vx = vRig ? vRig.group.position.x : veh?.x ?? p.x;
+    const vy = vRig ? vRig.group.position.y : veh?.y ?? p.y;
+    const vz = vRig ? vRig.group.position.z : veh?.z ?? p.z;
+    const yaw = vRig ? vRig.group.rotation.y : veh?.yaw ?? p.yaw;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    return {
+      x: vx + off.x * cos + off.z * sin,
+      y: vy + off.y,
+      z: vz - off.x * sin + off.z * cos,
+      yaw,
+      steer: veh?.steer ?? 0,
+    };
+  }
+
   /**
    * Pose do soldado GLB do GitHub: posiciona o grupo (igual ao procedural),
    * calcula o estado (velocidade, agachar, pulo, paraquedas, nado, vitória)
@@ -5194,6 +5315,7 @@ export class BattleRoyaleEngine {
       !this.inLobby && this.victoryActive && isMe && p.alive && this.latestSnapshot?.phase === 'finished'
     );
 
+    const seat = !isVictory && p.alive ? this.driverSeatTransform(p) : null;
     if (isVictory) {
       const vT = Math.max(0, (now - this.victoryStartedAt) / 1000);
       const stageY = groundHeightAt(this.px, this.pz, this.activeMapId) + 0.15;
@@ -5204,10 +5326,18 @@ export class BattleRoyaleEngine {
       this.victorySpinYaw = THREE.MathUtils.damp(this.victorySpinYaw, this.victoryTargetSpinYaw, 10, dt);
       rig.group.position.set(this.px, stageY + leapY, this.pz);
       rig.group.rotation.y = this.yaw + Math.PI + this.victorySpinYaw + introSpin;
+    } else if (seat) {
+      // Sentado no banco do motorista, seguindo o carro.
+      rig.group.position.set(seat.x, seat.y, seat.z);
+      rig.group.rotation.order = 'YXZ';
+      rig.group.rotation.y = seat.yaw + Math.PI;
+      rig.group.rotation.x = THREE.MathUtils.damp(rig.group.rotation.x, 0, 16, dt);
+      rig.group.rotation.z = THREE.MathUtils.damp(rig.group.rotation.z, 0, 16, dt);
     } else {
       rig.group.position.x = isMe ? tx : THREE.MathUtils.damp(rig.group.position.x, tx, 14, dt);
       rig.group.position.y = isMe ? ty : THREE.MathUtils.damp(rig.group.position.y, ty, 14, dt);
       rig.group.position.z = isMe ? tz : THREE.MathUtils.damp(rig.group.position.z, tz, 14, dt);
+      if (!isMe && (p.dropPhase || 'landed') === 'landed') this.resolveRenderedNpc(rig);
       rig.group.rotation.order = 'YXZ';
       rig.group.rotation.y = tyaw;
       rig.group.rotation.x = THREE.MathUtils.damp(rig.group.rotation.x, 0, 16, dt);
@@ -5217,7 +5347,7 @@ export class BattleRoyaleEngine {
     if (rig.nameSprite && !isMe) {
       const dx = tx - this.px;
       const dz = tz - this.pz;
-      rig.nameSprite.visible = dx * dx + dz * dz < 60 * 60;
+      rig.nameSprite.visible = !seat && dx * dx + dz * dz < 60 * 60;
     }
 
     const pDropPhase: DropPhase = isMe ? this.dropPhase : p.dropPhase || 'landed';
@@ -5229,15 +5359,15 @@ export class BattleRoyaleEngine {
       groundHeightAt(tx, tz, this.activeMapId) < WATER_LEVEL - 0.6 &&
       ty <= WATER_LEVEL - 0.55;
 
-    rig.shadowPlane.visible = pDropPhase === 'landed' && !inSwimWater;
+    rig.shadowPlane.visible = !seat && pDropPhase === 'landed' && !inSwimWater;
     // Mãos vazias na queda (estilo Free Fire) e sem arma na mão enquanto
     // o jogador não tiver nenhuma no slot ativo: a arma só aparece
     // depois de pousar E ter uma arma.
     const hasActiveWeaponGlb = isMe
       ? Boolean(this.getLocalPlayerNet()?.weapons[this.activeSlot]?.weaponId)
       : Boolean(p.weapons?.[p.activeSlot]?.weaponId);
-    rig.weaponAnchor.visible = pDropPhase === 'landed' && hasActiveWeaponGlb;
-    rig.parachute.visible = pDropPhase === 'parachute';
+    rig.weaponAnchor.visible = !seat && pDropPhase === 'landed' && hasActiveWeaponGlb;
+    rig.parachute.visible = !seat && pDropPhase === 'parachute';
     if (pDropPhase === 'parachute') {
       rig.parachuteScale = THREE.MathUtils.damp(rig.parachuteScale, 1, 14, dt);
       rig.parachute.scale.setScalar(Math.max(0.05, rig.parachuteScale));
@@ -5262,7 +5392,7 @@ export class BattleRoyaleEngine {
     const isFiring = isMe && (this.mouseFireDown || this.mobileFireDown || now < this.muzzleFlashUntil);
     const isGelo = !inSwimWater && now < rig.geloAnimUntil;
     const geloProgress = isGelo ? THREE.MathUtils.clamp(1 - (rig.geloAnimUntil - now) / 440, 0, 1) : 0;
-    rig.geloProp.visible = isGelo && geloProgress < 0.72;
+    rig.geloProp.visible = !seat && isGelo && geloProgress < 0.72;
     if (isMe) {
       rig.muzzleFlash.visible = now < this.muzzleFlashUntil;
     }
@@ -5283,17 +5413,19 @@ export class BattleRoyaleEngine {
     updateGlbCharacterPose(
       rig,
       {
-        speed: spd,
-        crouching: isCrouching,
-        sprinting: isSprinting,
-        sliding: isMe ? this.sliding : !!p.sliding,
-        airborne: isAirborne,
-        aiming: isMe ? this.adsActive : spd <= 0.35 || isFiring,
-        firing: isFiring,
-        gelo: isGelo,
+        speed: seat ? 0 : spd,
+        crouching: !seat && isCrouching,
+        sprinting: !seat && isSprinting,
+        sliding: !seat && (isMe ? this.sliding : !!p.sliding),
+        airborne: !seat && isAirborne,
+        aiming: !seat && (isMe ? this.adsActive : spd <= 0.35 || isFiring),
+        firing: !seat && isFiring,
+        gelo: !seat && isGelo,
         geloProgress,
-        dropPhase: pDropPhase,
-        swimming: inSwimWater,
+        dropPhase: seat ? 'landed' : pDropPhase,
+        swimming: !seat && inSwimWater,
+        driving: Boolean(seat),
+        steer: seat?.steer ?? 0,
         victory: isVictory,
         victoryEmote: this.victoryEmote,
         victoryT: isVictory ? Math.max(0, (now - this.victoryStartedAt) / 1000) : 0,
@@ -5543,7 +5675,40 @@ export class BattleRoyaleEngine {
           continue;
         }
 
-        if (!p.alive || p.inVehicleId) continue;
+        if (!p.alive) continue;
+        const procSeat = this.driverSeatTransform(p);
+        if (procSeat) {
+          // Procedural dirigindo: sentado no banco, mãos no volante.
+          rig.group.visible = true;
+          rig.group.position.set(procSeat.x, procSeat.y, procSeat.z);
+          rig.group.rotation.order = 'YXZ';
+          rig.group.rotation.y = procSeat.yaw + Math.PI;
+          rig.group.rotation.x = THREE.MathUtils.damp(rig.group.rotation.x, 0, 16, dt);
+          rig.group.rotation.z = THREE.MathUtils.damp(rig.group.rotation.z, 0, 16, dt);
+          rig.shadowPlane.visible = false;
+          rig.weaponAnchor.visible = false;
+          rig.parachute.visible = false;
+          rig.geloProp.visible = false;
+          rig.muzzleFlash.visible = false;
+          if (rig.nameSprite) rig.nameSprite.visible = false;
+          const hipY = 0.56;
+          rig.legL.position.y = THREE.MathUtils.damp(rig.legL.position.y, hipY, 16, dt);
+          rig.legR.position.y = THREE.MathUtils.damp(rig.legR.position.y, hipY, 16, dt);
+          rig.torso.position.y = THREE.MathUtils.damp(rig.torso.position.y, hipY, 16, dt);
+          rig.legL.rotation.x = THREE.MathUtils.damp(rig.legL.rotation.x, 1.25, 16, dt);
+          rig.legR.rotation.x = THREE.MathUtils.damp(rig.legR.rotation.x, 1.25, 16, dt);
+          rig.kneeL.rotation.x = THREE.MathUtils.damp(rig.kneeL.rotation.x, -1.3, 16, dt);
+          rig.kneeR.rotation.x = THREE.MathUtils.damp(rig.kneeR.rotation.x, -1.3, 16, dt);
+          rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, -0.1, 14, dt);
+          rig.torso.rotation.y = THREE.MathUtils.damp(rig.torso.rotation.y, 0, 14, dt);
+          rig.torso.rotation.z = THREE.MathUtils.damp(rig.torso.rotation.z, -procSeat.steer * 0.08, 14, dt);
+          rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, 0.05, 14, dt);
+          rig.armL.rotation.x = THREE.MathUtils.damp(rig.armL.rotation.x, 0.95, 16, dt);
+          rig.armR.rotation.x = THREE.MathUtils.damp(rig.armR.rotation.x, 0.95, 16, dt);
+          rig.armL.rotation.z = THREE.MathUtils.damp(rig.armL.rotation.z, 0.3 + procSeat.steer * 0.15, 16, dt);
+          rig.armR.rotation.z = THREE.MathUtils.damp(rig.armR.rotation.z, -0.3 + procSeat.steer * 0.15, 16, dt);
+          continue;
+        }
 
         const tx = isMe ? this.px : p.x;
         const tz = isMe ? this.pz : p.z;
@@ -5562,6 +5727,7 @@ export class BattleRoyaleEngine {
         rig.group.position.x = isMe ? tx : THREE.MathUtils.damp(rig.group.position.x, tx, 14, dt);
         rig.group.position.y = isMe ? ty : THREE.MathUtils.damp(rig.group.position.y, ty, 14, dt);
         rig.group.position.z = isMe ? tz : THREE.MathUtils.damp(rig.group.position.z, tz, 14, dt);
+        if (!isMe && (p.dropPhase || 'landed') === 'landed') this.resolveRenderedNpc(rig);
         rig.group.rotation.order = 'YXZ';
         rig.group.rotation.y = tyaw;
 
@@ -6334,7 +6500,7 @@ export class BattleRoyaleEngine {
         ? 78
         : 74;
       if (localRig) {
-        localRig.group.visible = Boolean(me?.alive && !me.inVehicleId && (!this.adsActive || isDropping));
+        localRig.group.visible = Boolean(me?.alive && (!this.adsActive || isDropping));
         localRig.torso.rotation.x = THREE.MathUtils.damp(
           localRig.torso.rotation.x,
           this.sliding ? -0.42 : 0,

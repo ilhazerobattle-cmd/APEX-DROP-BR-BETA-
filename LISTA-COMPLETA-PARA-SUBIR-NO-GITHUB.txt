@@ -1,3 +1,50 @@
+ULTRA BONITO + HUD DO CARRO + PERSONAGEM VISÍVEL + NPC SÓLIDO (11/12/2026)
+=========================================================
+Suba ESTES 10 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 9376e4ed4d10
+(era f4224c2c0f27). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- ULTRA BONITO: botão Ultra no lobby, escolha salva exata,
+  resolução cheia (DPR 2,0), sombra 3072, visão 800 m,
+  partículas 1,25x, cor viva. Níveis fracos intactos.
+- HUD DO CARRO: pedais ACELERAR/FREIO-RÉ, ESQ/DIR, freio de
+  mão, SAIR, velocímetro km/h + HP. Visual original Apex.
+- PERSONAGEM VISÍVEL sentado no banco do motorista.
+- NPC SÓLIDO: não atravessa parede, gelo, carro estacionado
+  nem caixa/barril; desenho nunca corta a esquina da parede;
+  carro do jogador bate na parede no servidor.
+
+O QUE FOI TESTADO:
+- Simulação 2 mapas: ~357 mil amostras servidor + 720 mil
+  frames cliente = 0 penetrações de parede.
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor: / 200, /health ok, /version 9376e4ed4d10, GLBs 200.
+- Precisa do teste no celular: visual do Ultra, sensação dos
+  pedais/direção, personagem sentado em cada carro, NPC
+  batendo na parede/gelo sem atravessar.
+
+ARQUIVOS PARA SUBIR — 10 DE CÓDIGO + 2 DE TEXTO:
+---------------------------------------------------------
+1.  perfTiers.ts — OBRIGATÓRIO (valores do Ultra)
+2.  App.tsx — OBRIGATÓRIO (salva a qualidade exata)
+3.  LobbyOverlay.tsx — OBRIGATÓRIO (botão Ultra no lobby)
+4.  engine.ts — OBRIGATÓRIO (Ultra, pedais, banco, NPC sólido)
+5.  MobileControls.tsx — OBRIGATÓRIO (HUD do carro)
+6.  GameHud.tsx — OBRIGATÓRIO (esconde HUD a pé dirigindo)
+7.  models.ts — OBRIGATÓRIO (pose de dirigir)
+8.  server.js — OBRIGATÓRIO (NPC sólido, carro sólido)
+9.  worldData.ts — OBRIGATÓRIO (colisão reforçada)
+10. terrain.js — OBRIGATÓRIO (gerado do worldData.ts)
+11. LEIA-ME.txt
+12. LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt
+
+=========================================================
+LISTAS ANTERIORES (histórico)
+=========================================================
+
 SELETOR DE GRÁFICOS DO LOBBY + GELO NOVO (11/12/2026)
 =========================================================
 Suba ESTES 5 arquivos (+ LEIA-ME.txt e esta lista), separados,

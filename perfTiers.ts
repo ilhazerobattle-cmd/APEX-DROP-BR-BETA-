@@ -43,7 +43,7 @@ export interface PerfTierSpec {
   fogDensityMul: number;
   /** Filtro CSS de saturação (gráfico vívido estilo Free Fire). '' = sem
    *  filtro (Leve não paga o custo do filtro). */
-  saturation: '' | 'saturate(1.06)' | 'saturate(1.12)';
+  saturation: '' | 'saturate(1.06)' | 'saturate(1.12)' | 'saturate(1.16)';
   /** Intervalo mínimo entre atualizações do mapa de sombra (ms).
    *  Infinity = sem sombra, não atualiza. */
   shadowUpdateMs: number;
@@ -122,6 +122,30 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
 };
 
 export const PERF_TIER_ORDER: PerfTier[] = ['leve', 'medio', 'alto'];
+
+/**
+ * Ultra (2026-12-11, pedido do Gilberto: "deixa o ultra com gráfico
+ * bonito"): NÃO é nível de detecção automática — é escolha manual para
+ * aparelho forte/PC. Usa a base de degrade do Alto, mas renderiza acima
+ * dele em tudo: DPR cheio até 2,0 (Alto ≈1,22), sombra PCFSoft 3072
+ * (Alto 2048; antes o Ultra caía para 1024/1536, PIOR que o Alto),
+ * câmera de sombra mais apertada (texel mais fino), visão 800 m com
+ * névoa mais leve, partículas 1,25×, saturação 1,16 e anisotropia 8.
+ * Leve/Equilibrado/Alto não mudam nada.
+ */
+export const ULTRA_GRAPHICS = {
+  maxPixelRatio: 2.0,
+  shadowMapSize: 3072,
+  shadowExtent: 72,
+  shadowUpdateMs: 80,
+  particleScale: 1.25,
+  farPlane: 800,
+  fogDensityMul: 0.82,
+  saturation: 'saturate(1.16)' as const,
+  anisotropy: 8,
+  toneMappingExposure: 1.1,
+  environmentIntensity: 1.18,
+};
 
 /** Nível abaixo do atual (para o auto-degrade). Leve não desce mais. */
 export function lowerPerfTier(tier: PerfTier): PerfTier {

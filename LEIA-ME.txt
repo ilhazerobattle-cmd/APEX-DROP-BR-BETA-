@@ -1,4 +1,39 @@
 ----------------------------------------------------------------
+ULTRA BONITO + HUD DO CARRO + PERSONAGEM VISÍVEL + NPC SÓLIDO
+(11/12/2026, pedidos do Gilberto)
+----------------------------------------------------------------
+- ULTRA AGORA É O GRÁFICO MAIS BONITO: botão Ultra no seletor do
+  lobby (Leve/Equilibrado/Alto/Ultra/Auto) e a escolha fica salva
+  exata (antes Ultra voltava para Alto ao reabrir). Ultra desenha em
+  resolução cheia (DPR até 2,0), sombra 3072 PCFSoft (antes era 1024,
+  pior que o Alto!), alcance de visão 800 m, partículas 1,25x,
+  saturação 1,16, anisotropia 8, exposição/iluminação mais vivas.
+  Leve/Equilibrado/Alto não mudaram — Moto G9 continua no
+  Equilibrado por padrão. Obs.: o MSAA só liga ao reabrir o jogo com
+  Ultra salvo (limite do WebGL); o resto aplica na hora.
+- HUD DO CARRO estilo jogo de tiro mobile (visual original Apex):
+  ao entrar no carro aparecem pedais ACELERAR e FREIO/RÉ, botões de
+  direção ESQ/DIR, FREIO DE MÃO e SAIR, com velocímetro km/h e HP do
+  carro. Joystick e HUD de arma somem dirigindo e voltam ao sair.
+  Multitoque: acelerar e virar ao mesmo tempo funciona.
+- PERSONAGEM VISÍVEL NO CARRO: o personagem aparece sentado no banco
+  do motorista, mãos no volante, acompanhando o carro nas curvas
+  (antes ele sumia dentro do carro). Ao sair, volta ao normal.
+- NPC NÃO ATRAVESSA PAREDE (pedido repetido — levado a sério):
+  investigação achou os vazamentos que sobraram: o bot atravessava o
+  GELO (barricada) e os CARROS estacionados (sem colisor para ele),
+  o desenho do NPC cortava a esquina da parede na interpolação, o
+  carro do jogador não tinha colisão no servidor, e caixas/barris
+  não eram sólidos. Tudo corrigido: bot anda em subpassos com
+  colisão de parede+gelo+carro, o cliente nunca desenha o NPC dentro
+  da parede, carro bate na parede, caixa/barril sólidos. Simulação
+  nos 2 mapas: ~357 mil amostras do servidor + 720 mil frames do
+  cliente = 0 penetrações.
+- Arquivos alterados: perfTiers.ts, App.tsx, LobbyOverlay.tsx,
+  engine.ts, MobileControls.tsx, GameHud.tsx, models.ts, server.js,
+  worldData.ts, terrain.js.
+
+----------------------------------------------------------------
 SELETOR DE GRÁFICOS DO LOBBY + GELO NOVO (11/12/2026, pedido do Gilberto)
 ----------------------------------------------------------------
 - BUG CORRIGIDO: clicar para mudar a qualidade dos gráficos no lobby

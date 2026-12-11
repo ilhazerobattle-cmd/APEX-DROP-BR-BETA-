@@ -225,20 +225,47 @@ export default function App() {
   const [manualPerfTier, setManualPerfTier] = useState<PerfTier | null>(() =>
     loadManualPerfTier()
   );
-  const [quality, setQuality] = useState<GraphicsQuality>(
-    () => PERF_TIERS[perfInit.tier].quality
-  );
+  const [quality, setQuality] = useState<GraphicsQuality>(() => {
+    // Ultra/Realista são escolhas manuais acima do Alto: sem guardar a
+    // qualidade exata, reabrir o jogo caía de Ultra para Alto (o nível
+    // salvo era só 'alto'). A qualidade exata fica em chave própria e
+    // só vale junto de uma escolha manual — Auto continua detectando
+    // (Moto G9 → Equilibrado, nunca Ultra sozinho).
+    try {
+      const savedQuality = window.localStorage.getItem('apex-graphics-quality-v1');
+      if (
+        loadManualPerfTier() &&
+        (savedQuality === 'ultra' || savedQuality === 'realistic' ||
+          savedQuality === 'high' || savedQuality === 'medium' || savedQuality === 'low')
+      ) {
+        return savedQuality;
+      }
+    } catch {
+      // localStorage indisponível — segue o nível resolvido.
+    }
+    return PERF_TIERS[perfInit.tier].quality;
+  });
   // Escolha manual no lobby: salva no navegador e prevalece sobre a
   // detecção na próxima abertura.
   const handleQualityChange = (q: GraphicsQuality) => {
     const tier = perfTierForQuality(q);
     saveManualPerfTier(tier);
+    try {
+      window.localStorage.setItem('apex-graphics-quality-v1', q);
+    } catch {
+      // Sem persistência — a escolha vale só nesta sessão.
+    }
     setManualPerfTier(tier);
     setQuality(q);
   };
   // Volta ao automático: limpa a escolha manual e usa o nível detectado.
   const handleResetPerfTierAuto = () => {
     clearManualPerfTier();
+    try {
+      window.localStorage.removeItem('apex-graphics-quality-v1');
+    } catch {
+      // Nada a fazer.
+    }
     setManualPerfTier(null);
     setQuality(PERF_TIERS[perfInit.detected.tier].quality);
   };

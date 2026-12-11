@@ -1277,7 +1277,9 @@ export function GameHud({
             />
           </div>
 
-          {/* PC Bottom-Center: Low-Profile Chamfered Tactical Utility Tray */}
+          {/* PC Bottom-Center: Low-Profile Chamfered Tactical Utility Tray
+              (some dirigindo — HUD de carro limpo, só vida/minimapa/velocímetro) */}
+          {!hud.inVehicleId && (
           <div
             className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 touch-none"
             onTouchStart={(e) => e.stopPropagation()}
@@ -1286,8 +1288,10 @@ export function GameHud({
               {gadgetTiles}
             </div>
           </div>
+          )}
 
           {/* PC Bottom-Right: Slanted Dual Weapon Arsenal Deck with Custom SVG Silhouettes */}
+          {!hud.inVehicleId && (
           <div
             className="pointer-events-auto absolute bottom-3 right-3 z-30 flex flex-col items-end gap-1 touch-none"
             onTouchStart={(e) => e.stopPropagation()}
@@ -1422,6 +1426,7 @@ export function GameHud({
               })}
             </div>
           </div>
+          )}
         </>
       )}
 
@@ -1450,6 +1455,10 @@ export function GameHud({
               keyCrouch={keyCrouch}
             />
 
+            {/* Dirigindo: gadgets/armas a pé somem (HUD de carro limpo);
+                vida + velocímetro + minimapa continuam. */}
+            {!hud.inVehicleId && (
+              <>
             <div className="h-7 w-px bg-white/12 shrink-0" />
 
             {gadgetTiles}
@@ -1540,6 +1549,8 @@ export function GameHud({
                 </button>
               )}
             </div>
+              </>
+            )}
           </div>
 
           {hud.sliding && (
