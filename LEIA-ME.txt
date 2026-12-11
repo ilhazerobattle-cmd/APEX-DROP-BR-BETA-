@@ -1,4 +1,40 @@
 ----------------------------------------------------------------
+GRÁFICO ESCOLHIDO FICA + SATURAÇÃO VISÍVEL (11/12/2026, Gilberto)
+----------------------------------------------------------------
+- PEDIDOS: "bugo de novo os gráficos quando eu escolho eles volta
+  pra baixo DMS" + "a saturação não está no jogo" (a versão já
+  estava no ar; o problema era dentro do jogo).
+- CAUSA 1 (descia demais): o Auto FPS descia de DEGRAU após só
+  2 janelas (1 s) no piso em emergência. Simulação: Ultra a
+  15 FPS despencava até o Leve em ~5 s; Alto a 15 FPS, em ~3,5 s.
+  E recuperar o degrau exigia 50 FPS — impossível no Moto G9.
+- AGORA: a escolha FICA. FPS jogável (>= 80% do alvo, ex.: Ultra
+  a 25 FPS) não mexe em nada; fora de emergência a resolução
+  dinâmica desce devagar até um piso suave de 0,75, dentro do
+  nível escolhido; emergência continua cortando a resolução
+  rápido (sem voltar o congelamento); descer de degrau exige
+  emergência real sustentada no piso duro (< 14 FPS por 10 s ou
+  < 9 FPS por 3 s) e no máximo 1 descida a cada 25 s. Recuperação
+  do degrau alcançável (folga sustentada acima do alvo).
+  Simulação depois: Ultra a 15 FPS FICA no Ultra (escala 0,50);
+  Ultra a 25 FPS fica em escala cheia; só < 14 FPS sustentado
+  desce, um degrau por vez com 25 s de intervalo.
+- CAUSA 2 (saturação invisível): valores 0,93–0,97 sutis demais,
+  caminho software-GL apagava o filtro, preset Vibrante com sol/
+  céu fortes e verde do terreno muito vivo mascarando.
+- AGORA: saturação bem mais baixa e VISÍVEL — Leve 0,82 ·
+  Equilibrado 0,84 · Alto 0,86 · Realista 0,88 · Ultra 0,90 —
+  sempre aplicada (lobby e partida, qualquer preset compõe);
+  Vibrante tonado (sol/céu/exposição) sem remover a opção; verde
+  do terreno/copas e oceano dessaturados (natural estilo FF).
+- TESTADO: build OK; tsc sem erros novos (só o pré-existente de
+  node); servidor local / 200, /health ok, /version 99a312da2c6e
+  (era 9c811dc140ae); GLBs 200 tamanhos exatos; bundle só com
+  saturate(0.82..0.90); simulação antes/depois do Auto FPS.
+- FALTA: teste no celular — nível escolhido fica (painel "Em uso
+  agora" honesto) e cor natural visível sem ficar cinza.
+
+----------------------------------------------------------------
 SATURAÇÃO BAIXA ESTILO FREE FIRE (11/12/2026, pedido do Gilberto)
 ----------------------------------------------------------------
 - PEDIDO: "Deixa a saturação baixa igual do free fire" — cores

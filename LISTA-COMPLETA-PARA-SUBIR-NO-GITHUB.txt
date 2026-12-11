@@ -1,3 +1,37 @@
+GRÁFICO ESCOLHIDO FICA + SATURAÇÃO VISÍVEL (11/12/2026)
+=========================================================
+Suba ESTES 2 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 99a312da2c6e
+(era 9c811dc140ae). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- A ESCOLHA DE GRÁFICO FICA: o Auto FPS não despenca mais de
+  nível (antes Ultra a 15 FPS caía até o Leve em ~5 s). FPS
+  jogável não mexe em nada; adapta pela resolução dinâmica
+  dentro do nível; descer de degrau só com emergência real
+  sustentada (< 14 FPS por 10 s) e 1 descida a cada 25 s.
+  Emergência continua cortando a resolução rápido (sem travar).
+- SATURAÇÃO BAIXA VISÍVEL estilo Free Fire: Leve 0,82 ·
+  Equilibrado 0,84 · Alto 0,86 · Realista 0,88 · Ultra 0,90
+  (antes 0,93–0,97, sutil demais), sempre aplicada no lobby e
+  na partida; preset Vibrante e verde do terreno tonados.
+
+O QUE FOI TESTADO:
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor local: / 200, /health ok, /version 99a312da2c6e,
+  GLBs 200 com tamanhos exatos.
+- Simulação do Auto FPS antes/depois + bundle só com os
+  valores novos de saturate().
+
+ARQUIVOS DESTE PACOTE (4):
+- perfTiers.ts
+- engine.ts
+- LEIA-ME.txt
+- LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt
+
+=========================================================
 SATURAÇÃO BAIXA ESTILO FREE FIRE (11/12/2026)
 =========================================================
 Suba ESTES 3 arquivos (+ LEIA-ME.txt e esta lista), separados,

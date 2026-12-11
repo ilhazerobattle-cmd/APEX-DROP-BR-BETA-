@@ -251,22 +251,26 @@ export const ATMOSPHERE_PRESETS: Record<AtmospherePresetId, AtmospherePresetSpec
     elevation: 36,
     azimuth: 25,
     turbidity: 1.7,
-    rayleigh: 2.15,
+    rayleigh: 1.75,
     mieCoefficient: 0.0028,
     mieDirectionalG: 0.78,
+    // Vibrante continua o preset mais vivo dos quatro, mas sem
+    // brigar com a saturação baixa estilo Free Fire (2026-12-11:
+    // "a saturação não está no jogo" — sol/hemisfério/exposição
+    // fortes e céu muito azul mascaravam o filtro saturate()).
     sunColor: 0xfff8eb,
-    sunIntensity: 3.15,
-    hemiSky: 0xcce9ff,
+    sunIntensity: 2.9,
+    hemiSky: 0xd6e9f5,
     hemiGround: 0x84907a,
-    hemiIntensity: 1.3,
-    ambientIntensity: 0.64,
-    rimColor: 0x93d5ff,
-    rimIntensity: 1.08,
-    fogColor: 0xcde4f7,
+    hemiIntensity: 1.16,
+    ambientIntensity: 0.62,
+    rimColor: 0xa8d4f0,
+    rimIntensity: 0.98,
+    fogColor: 0xd3e6f4,
     fogDensity: 0.00078,
     cloudColor: 0xffffff,
     cloudOpacity: 0.42,
-    exposure: 1.03,
+    exposure: 1.0,
     swatch: '#0ea5e9',
   },
 };
@@ -598,6 +602,11 @@ export class BattleRoyaleEngine {
   private floorLowFpsWindows = 0;
   private goodFpsWindows = 0;
   private recoveryWindows = 0;
+  // Última descida de degrau do Auto FPS: cooldown longo entre
+  // descidas para nunca despencar vários níveis em segundos
+  // (2026-12-11: "quando eu escolho eles volta pra baixo DMS" —
+  // Ultra a 15 FPS caía até o Leve em ~5 s).
+  private lastTierDropAt = 0;
   private frameCount = 0;
   private lastCullAt = 0;
   private onPerfTierAutoChange?: (tier: PerfTier) => void;
@@ -932,11 +941,9 @@ export class BattleRoyaleEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Saturação baixa estilo Free Fire (cores naturais): o Gilberto
-    // pediu para baixar — antes Alto/Realista/Ultra tinham filtro de
-    // cores vivas (1,12-1,16) e Leve/Equilibrado ficavam no neutro.
-    // Agora todos os degraus ficam abaixo do neutro, por qualidade em
-    // applyResolutionAndQuality (Leve 0,93 até Ultra 0,97).
+    // Saturação baixa estilo Free Fire (cores naturais): todos os
+    // degraus bem abaixo do neutro, por qualidade em
+    // applyResolutionAndQuality (Leve 0,82 até Ultra 0,90).
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     // Sombras: PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF
@@ -1402,7 +1409,7 @@ export class BattleRoyaleEngine {
     const isCanyon = mapId === 'canyon_rubro';
     const oceanGeo = new THREE.PlaneGeometry(1400, 1400, 1, 1);
     this.oceanMat = new THREE.MeshStandardMaterial({
-      color: isCanyon ? 0x168ea6 : 0x147ea3,
+      color: isCanyon ? 0x2b8698 : 0x2a7d96,
       roughness: 0.22,
       metalness: 0.38,
     });
@@ -1416,7 +1423,7 @@ export class BattleRoyaleEngine {
       // Shallow turquoise coastal ring around Ilha Aurora
       const shallowGeo = new THREE.RingGeometry(176, 226, 48);
       const shallowMat = new THREE.MeshStandardMaterial({
-        color: 0x38b2c7,
+        color: 0x4aa3b5,
         transparent: true,
         opacity: 0.45,
         roughness: 0.24,
@@ -1478,11 +1485,12 @@ export class BattleRoyaleEngine {
           // Warm natural coastal sand
           _color.setRGB(0.88 + n * 0.06, 0.8 + n * 0.05, 0.6 + n * 0.04);
         } else if (y > 4.2) {
-          // Rocky mossy highland earth
-          _color.setRGB(0.42 + n * 0.09, 0.52 + n * 0.08, 0.34 + n2 * 0.05);
+          // Rocky mossy highland earth (dessaturado, estilo Free Fire)
+          _color.setRGB(0.44 + n * 0.08, 0.52 + n * 0.07, 0.37 + n2 * 0.05);
         } else {
-          // Vivid sunlit meadow green & dry earth patches
-          _color.setRGB(0.32 + n * 0.12, 0.54 + n * 0.12 + n2 * 0.04, 0.25 + n * 0.06);
+          // Meadow green natural/oliva (antes verde vivo demais —
+          // mascarava a saturação baixa) & dry earth patches
+          _color.setRGB(0.37 + n * 0.1, 0.52 + n * 0.1 + n2 * 0.03, 0.31 + n * 0.05);
         }
       }
       colors[i * 3] = _color.r;
@@ -1610,8 +1618,8 @@ export class BattleRoyaleEngine {
             ? 0x5c6e38
             : 0x7a8544
           : t.kind === 'pine'
-          ? 0x3e7a42
-          : 0x528f44;
+          ? 0x4a7a4c
+          : 0x5d8a52;
         const clusterOffsets: [number, number, number, number][] = [
           [0, 4.1, 0, 1.15],
           [0.65, 3.55, 0.45, 0.85],
@@ -2858,6 +2866,7 @@ export class BattleRoyaleEngine {
    *  efetivo. Carência normal de 2,5 s para ver o nível clicado, mas
    *  emergência após 600 ms se estiver travando de verdade. */
   public applyChosenQuality(quality: GraphicsQuality): void {
+    this.lastTierDropAt = 0;
     this.chosenQuality = quality;
     this.chosenTier = perfTierForQuality(quality);
     this.quality = quality;
@@ -2874,6 +2883,7 @@ export class BattleRoyaleEngine {
    *  da partida a carência normal é 3 s (carga inicial derruba o FPS),
    *  mas a emergência já pode agir após 1 s. */
   private restoreChosenGraphics(): void {
+    this.lastTierDropAt = 0;
     this.quality = this.chosenQuality;
     this.perfTier = this.chosenTier;
     this.dynamicScale = 1.0;
@@ -2894,7 +2904,7 @@ export class BattleRoyaleEngine {
     this.quality = quality;
     this.perfTier = perfTierForQuality(quality);
     this.dynamicScale = 0.92;
-    this.armAdaptationGrace(1500, 500);
+    this.armAdaptationGrace(4000, 1000);
     this.applyResolutionAndQuality();
     this.onPerfTierAutoChange?.(this.perfTier);
     this.pushHud(true);
@@ -2944,12 +2954,14 @@ export class BattleRoyaleEngine {
 
     this.renderer.setSize(renderW, renderH, false);
     // Saturação baixa estilo Free Fire em todos os degraus (cores
-    // naturais, abaixo do neutro): Leve 0,93 · Equilibrado 0,94 ·
-    // Alto 0,95 · Realista 0,96 · Ultra 0,97. Mesmo caminho no
-    // lobby e na partida.
-    this.renderer.domElement.style.filter = this.isSoftwareGl
-      ? ''
-      : profile.saturation;
+    // naturais, bem abaixo do neutro para ser VISÍVEL): Leve 0,82 ·
+    // Equilibrado 0,84 · Alto 0,86 · Realista 0,88 · Ultra 0,90.
+    // Mesmo caminho no lobby e na partida, e SEMPRE aplicado —
+    // antes o caminho software-GL apagava o filtro (''), e os
+    // valores 0,93–0,97 eram sutis demais: o Gilberto disse que
+    // "a saturação não está no jogo" (2026-12-11). Nenhum preset de
+    // atmosfera escreve neste filtro; eles compõem via luz/céu.
+    this.renderer.domElement.style.filter = profile.saturation;
     this.renderer.toneMappingExposure = isUltra
       ? ULTRA_GRAPHICS.toneMappingExposure
       : isRealistic
@@ -7329,18 +7341,24 @@ export class BattleRoyaleEngine {
         this.fpsFrames = 0;
       }
 
-      // Auto FPS rápido (2026-12-11, "no ultra fica travando"):
-      // antes havia 10 s de carência sem NENHUM resgate, janela de
-      // 1 s, passos fixos de 0,15 e, com FPS < 20, queda direta do
-      // Ultra para Equilibrado. Agora:
-      //  - janela de 500 ms de relógio;
-      //  - emergência (< emergencyFps) corta a resolução dinâmica já
-      //    após 600 ms da escolha, proporcional ao FPS medido;
-      //  - alvo realista por perfil (Ultra no Moto G9 mira 30 FPS,
-      //    não 54 — mirar 54 fazia degradar sem parar);
-      //  - só desce UM degrau da escada (Ultra→Alto→Equilibrado→Leve)
-      //    se continuar em emergência já no piso da escala;
-      //  - recupera escala (e, com folga longa, o degrau) sozinho.
+      // Auto FPS (2026-12-11, dois pedidos do Gilberto):
+      // 1) "no ultra fica travando" — resgate rápido de RESOLUÇÃO:
+      //    janela de 500 ms, emergência (< emergencyFps) corta a
+      //    escala dinâmica já após 600 ms, proporcional ao FPS.
+      // 2) "quando eu escolho eles volta pra baixo DMS" — a escolha
+      //    tem que FICAR: a versão anterior descia de DEGRAU após
+      //    só 2 janelas (1 s) no piso em emergência; Ultra a 15 FPS
+      //    despencava até o Leve em ~5 s (simulação em
+      //    hidden_files/graficos-saturacao/simulate.mjs). Agora:
+      //    - banda morta: FPS jogável (>= 80% do alvo) não mexe em
+      //      nada — Ultra a 25 FPS fica em escala cheia;
+      //    - fora de emergência, a escala só desce devagar e até
+      //      um piso suave de 0,75 (adapta DENTRO do nível escolhido);
+      //    - descer de degrau exige emergência REAL sustentada já
+      //      no piso duro: < 14 FPS por 10 s (ou < 9 FPS por 3 s),
+      //      com cooldown de 25 s entre descidas — nunca despenca;
+      //    - recuperação do degrau alcançável no Moto G9 (antes
+      //      exigia 50 FPS: uma vez embaixo, nunca voltava).
       // No lobby nunca degrada (bug antigo do seletor revertendo).
       if (this.inLobby || !this.autoOptimize || this.isSoftwareGl) {
         this.lastOptCheckAt = 0;
@@ -7374,32 +7392,79 @@ export class BattleRoyaleEngine {
             this.floorLowFpsWindows = 0;
             this.goodFpsWindows = 0;
             this.recoveryWindows = 0;
+          } else if (!isEmergency && avgFps >= desiredFps * 0.8) {
+            // Banda morta: abaixo do alvo mas jogável (ex.: Ultra a
+            // 25 FPS mirando 30) — respeita a escolha, não borra a
+            // tela nem desce de nível. Só recupera escala se houver
+            // folga de verdade (abaixo).
+            this.floorLowFpsWindows = 0;
+            if (
+              this.dynamicScale < 1.0 &&
+              avgFps >= desiredFps * 0.95
+            ) {
+              this.goodFpsWindows += 1;
+              if (this.goodFpsWindows >= 4) {
+                this.goodFpsWindows = 0;
+                this.dynamicScale = Math.min(
+                  1.0,
+                  +(this.dynamicScale + 0.04).toFixed(2)
+                );
+                this.applyResolutionAndQuality();
+                this.pushHud(true);
+              }
+            } else {
+              this.goodFpsWindows = 0;
+            }
+            this.recoveryWindows = 0;
           } else if (avgFps < desiredFps) {
             this.goodFpsWindows = 0;
             this.recoveryWindows = 0;
-            if (this.dynamicScale > profile.dynamicScaleFloor + 0.001) {
-              // Corte proporcional: FPS muito baixo = corte grande já
-              // na primeira janela (ex.: 10 FPS mirando 30 → escala
-              // ×0,62, ~62% menos pixels de uma vez).
+            // Piso suave fora de emergência: adapta dentro do nível
+            // escolhido sem borrar demais; o piso duro do perfil só
+            // vale travando de verdade.
+            const effectiveFloor = isEmergency
+              ? profile.dynamicScaleFloor
+              : Math.max(profile.dynamicScaleFloor, 0.75);
+            if (this.dynamicScale > effectiveFloor + 0.001) {
+              // Corte proporcional: emergência = corte grande já na
+              // primeira janela (10 FPS mirando 30 → escala ×0,62);
+              // fora de emergência, corte gentil (mín. ×0,88/janela).
               const ratio = Math.sqrt(Math.max(1, avgFps) / desiredFps);
               const step = Math.min(
                 0.97,
-                Math.max(isEmergency ? 0.62 : 0.78, ratio)
+                Math.max(isEmergency ? 0.62 : 0.88, ratio)
               );
               this.dynamicScale = Math.max(
-                profile.dynamicScaleFloor,
+                effectiveFloor,
                 +(this.dynamicScale * step).toFixed(2)
               );
               this.floorLowFpsWindows = 0;
               this.applyResolutionAndQuality();
               this.pushHud(true);
-            } else if (isEmergency && this.quality !== 'low') {
-              // Já no piso e ainda travando: desce um degrau só.
-              this.floorLowFpsWindows += 1;
-              if (avgFps < 12 || this.floorLowFpsWindows >= 2) {
-                this.applyEffectiveQuality(
-                  lowerGraphicsQuality(this.quality)
-                );
+            } else if (this.quality !== 'low') {
+              // No piso duro e AINDA em emergência real sustentada:
+              // só então desce UM degrau — < 14 FPS por 10 s
+              // seguidos (20 janelas) ou < 9 FPS por 3 s (6 janelas),
+              // e no máximo uma descida a cada 25 s. FPS jogável
+              // (15–25) nunca tira o jogador do nível que ele escolheu.
+              const hardEmergencyFps = Math.min(
+                14,
+                profile.emergencyFps - 4
+              );
+              if (avgFps < hardEmergencyFps) {
+                this.floorLowFpsWindows += 1;
+                const neededWindows = avgFps < 9 ? 6 : 20;
+                if (
+                  this.floorLowFpsWindows >= neededWindows &&
+                  now - this.lastTierDropAt >= 25000
+                ) {
+                  this.lastTierDropAt = now;
+                  this.applyEffectiveQuality(
+                    lowerGraphicsQuality(this.quality)
+                  );
+                }
+              } else {
+                this.floorLowFpsWindows = 0;
               }
             } else {
               this.floorLowFpsWindows = 0;
@@ -7424,15 +7489,18 @@ export class BattleRoyaleEngine {
             } else {
               this.goodFpsWindows = 0;
             }
-            // Recuperação do degrau: só com folga longa e escala cheia,
-            // para não oscilar nem recompilar sombra toda hora.
+            // Recuperação do degrau: folga sustentada acima do alvo
+            // do nível atual e escala quase cheia. Antes exigia
+            // 50 FPS — inalcançável no Moto G9, então uma descida
+            // era para a partida inteira ("volta pra baixo" e fica).
             if (
               this.quality !== this.chosenQuality &&
-              this.dynamicScale >= 0.999 &&
-              avgFps >= Math.max(50, desiredFps + 18)
+              this.dynamicScale >= 0.9 &&
+              avgFps >= desiredFps + 8 &&
+              now - this.lastTierDropAt >= 20000
             ) {
               this.recoveryWindows += 1;
-              if (this.recoveryWindows >= 10) {
+              if (this.recoveryWindows >= 12) {
                 this.applyEffectiveQuality(
                   higherGraphicsQualityToward(this.quality, this.chosenQuality)
                 );
