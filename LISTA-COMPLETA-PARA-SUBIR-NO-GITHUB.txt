@@ -1,3 +1,39 @@
+CHAT DE VOZ SEM MATAR O SOM + MIRA SEM ÍMÃ (11/12/2026)
+=========================================================
+Suba ESTES 5 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 814a1e8f7475
+(era 9376e4ed4d10). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- VOZ: microfone com captura crua (Android não entra em modo
+  de chamada e não abaixa o som do jogo), desligar solta o
+  microfone de verdade, som do jogo retomado ao ligar/desligar.
+- MIRA: sem ímã — só acerta no corpo do NPC; tiro ao lado erra;
+  parede bloqueia a bala (antes atravessava a casa).
+
+O QUE FOI TESTADO:
+- Mira (fórmula exata do servidor): no corpo acerta; 1 m e
+  1,7 m ao lado erram; acima da cabeça erra; bot atrás da
+  casa não é atingido (parede bloqueia).
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor: / 200, /health ok, /version 814a1e8f7475, GLBs 200.
+- Precisa do teste no celular: voz ligada com som do jogo
+  junto; atirar perto/ao lado de NPC sem a bala ir nele.
+
+ARQUIVOS PARA SUBIR — 5 DE CÓDIGO + 2 DE TEXTO:
+---------------------------------------------------------
+1. voiceCall.ts — OBRIGATÓRIO (captura crua, solta o mic)
+2. audio.ts — OBRIGATÓRIO (retoma o som do jogo)
+3. lobbyMusic.ts — OBRIGATÓRIO (retoma a música do lobby)
+4. engine.ts — OBRIGATÓRIO (retoma o som após ligar a voz)
+5. server.js — OBRIGATÓRIO (mira no corpo, parede bloqueia)
+6. LEIA-ME.txt — documentação
+7. LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt — esta lista
+
+=========================================================
+
 ULTRA BONITO + HUD DO CARRO + PERSONAGEM VISÍVEL + NPC SÓLIDO (11/12/2026)
 =========================================================
 Suba ESTES 10 arquivos (+ LEIA-ME.txt e esta lista), separados,

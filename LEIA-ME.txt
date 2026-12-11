@@ -1,4 +1,24 @@
 ----------------------------------------------------------------
+CHAT DE VOZ SEM MATAR O SOM + MIRA SEM ÍMÃ (11/12/2026, Gilberto)
+----------------------------------------------------------------
+- CHAT DE VOZ NÃO TIRA MAIS O SOM DO JOGO: a captura do microfone
+  agora é crua (sem cancelamento de eco/supressão/ganho automático).
+  Com esses filtros ligados o Android tratava como chamada de voz e
+  abaixava/desviava o som do jogo — parecia mudo. Desligar a voz
+  agora solta o microfone de verdade (antes a captura ficava viva e
+  o som continuava morto), e o som do jogo é retomado ao ligar e ao
+  desligar a voz. Troca aceita: com colega real no alto-falante pode
+  dar um pouco de eco.
+- MIRA SEM ÍMÃ: a bala vai para onde a mira aponta. Antes o servidor
+  aceitava acerto com até 1,8 m de erro de lado e 2,2 m na vertical
+  (tiro longe do NPC ainda acertava — "a mira gruda nele") e nem
+  testava parede (bala atravessava a casa e acertava o bot atrás).
+  Agora só acerta no corpo (raio ~0,55 m, altura real em pé/
+  agachado), parede bloqueia o tiro e o gelo continua bloqueando.
+- Arquivos alterados: voiceCall.ts, audio.ts, lobbyMusic.ts,
+  engine.ts, server.js.
+
+----------------------------------------------------------------
 ULTRA BONITO + HUD DO CARRO + PERSONAGEM VISÍVEL + NPC SÓLIDO
 (11/12/2026, pedidos do Gilberto)
 ----------------------------------------------------------------

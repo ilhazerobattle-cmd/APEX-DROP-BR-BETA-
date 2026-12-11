@@ -3766,6 +3766,10 @@ export class BattleRoyaleEngine {
   public async toggleVoiceMic(): Promise<void> {
     tacticalAudio.unlock();
     await this.voiceCall.toggleMic();
+    // Depois do getUserMedia o contexto de áudio do jogo pode ter sido
+    // suspenso/interrompido pelo sistema (bug: voz ligada matava o som
+    // do jogo). Retoma agora, com a voz já ligada/desligada.
+    tacticalAudio.unlock();
     this.pushHud(true);
   }
 

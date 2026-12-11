@@ -67,11 +67,21 @@ export class VoiceCallManager {
     }
     try {
       if (!this.localStream) {
+        // Captura CRUA de propósito (2026-12-11, bug do Gilberto: "o chat
+        // de voz tá tirando o som do jogo"). Com echoCancellation/
+        // noiseSuppression/autoGainControl ligados, o Android trata a
+        // captura como chamada de voz (fonte VOICE_COMMUNICATION): o
+        // aparelho entra em modo de comunicação, o som do jogo é abaixado/
+        // desviado para o alto-falante de ouvido e parece que o jogo ficou
+        // mudo. Com os três desligados a captura é de microfone comum e o
+        // som do jogo continua no volume/rota normais. Troca aceita: se um
+        // dia houver colega real no alto-falante, pode dar um pouco de eco.
         this.localStream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: 1,
           },
           video: false,
         });
@@ -80,6 +90,7 @@ export class VoiceCallManager {
         track.enabled = true;
       }
       this.micEnabled = true;
+      this.setAudioSessionType('play-and-record');
       this.attachLocalTracksToAllPeers();
       this.startSpeakingDetector();
       this.callbacks.onMicChanged(true, null);
@@ -91,16 +102,52 @@ export class VoiceCallManager {
 
   public disableMic(): void {
     this.micEnabled = false;
+    // Solta o microfone DE VERDADE (2026-12-11): antes era só
+    // track.enabled = false e a captura continuava viva para sempre — o
+    // Android ficava em modo de comunicação e o som do jogo continuava
+    // morto mesmo depois de desligar a voz. Parar as tracks encerra a
+    // captura e devolve o áudio do aparelho ao normal. Ligar de novo
+    // pede um stream novo (enableMic já trata localStream nulo).
     if (this.localStream) {
-      for (const track of this.localStream.getAudioTracks()) {
-        track.enabled = false;
+      for (const track of this.localStream.getTracks()) {
+        track.stop();
       }
+      this.localStream = null;
     }
+    this.stopSpeakingDetector();
+    this.setAudioSessionType('playback');
     if (this.lastTalking) {
       this.lastTalking = false;
       this.callbacks.onSpeakingChanged(false);
     }
     this.callbacks.onMicChanged(false, null);
+  }
+
+  // Audio Session API (Safari/iOS): com o microfone ligado a sessão é
+  // play-and-record; desligado, volta a playback para o som do jogo
+  // recuperar rota/volume normais. No Android/Chrome não existe — o
+  // try/catch deixa passar sem efeito.
+  private setAudioSessionType(type: 'playback' | 'play-and-record'): void {
+    try {
+      const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+      if (session) session.type = type;
+    } catch {
+      // Sem suporte: ignora.
+    }
+  }
+
+  private stopSpeakingDetector(): void {
+    if (this.meterTimer) {
+      clearInterval(this.meterTimer);
+      this.meterTimer = 0;
+    }
+    this.analyser = null;
+    this.meterData = null;
+    if (this.audioCtx) {
+      const ctx = this.audioCtx;
+      this.audioCtx = null;
+      void ctx.close().catch(() => {});
+    }
   }
 
   public syncPeers(selfId: string, peerIds: string[]): void {
@@ -303,19 +350,7 @@ export class VoiceCallManager {
   }
 
   public dispose(): void {
-    clearInterval(this.meterTimer);
-    this.meterTimer = 0;
-    this.disableMic();
-    if (this.localStream) {
-      for (const track of this.localStream.getTracks()) {
-        track.stop();
-      }
-      this.localStream = null;
-    }
-    if (this.audioCtx) {
-      void this.audioCtx.close().catch(() => {});
-      this.audioCtx = null;
-    }
+    this.disableMic(); // para tracks + detector e restaura a sessão de áudio
     for (const peerId of Array.from(this.peers.keys())) {
       this.closePeer(peerId);
     }

@@ -41,10 +41,20 @@ class TacticalAudio {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        // Chat de voz x som do jogo (2026-12-11): ligar o microfone pode
+        // suspender/interromper este contexto no celular; se ele cair para
+        // suspended/interrupted com a página visível, retoma sozinho para
+        // o som do jogo não morrer com a voz ligada.
+        this.ctx.addEventListener('statechange', () => {
+          if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed' &&
+              typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            void this.ctx.resume().catch(() => {});
+          }
+        });
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+      void this.ctx.resume().catch(() => {});
     }
     // Carrega os tiros gravados em segundo plano (não trava o jogo);
     // se falhar, playGunshot usa o som sintetizado antigo.

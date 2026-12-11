@@ -83,10 +83,11 @@ class LobbyMusicPlayer {
 
   public unlockAndStart(): void {
     if (!this.ensureAudioGraph() || !this.ctx) return;
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running') {
+      // 'interrupted' também (chat de voz no celular): retoma a música.
       void this.ctx.resume().then(() => {
         this.syncScheduler();
-      });
+      }).catch(() => {});
     } else {
       this.syncScheduler();
     }

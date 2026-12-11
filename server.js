@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint, resolveCircleWallCollision, resolveCircleBarricades, isInsideHousePad } from './terrain.js';
+import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint, resolveCircleWallCollision, resolveCircleBarricades, isInsideHousePad, rayHouseStructureIntersect } from './terrain.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist');
@@ -1316,29 +1316,51 @@ class Match {
           // se ele estiver na frente do gelo (t < t do gelo).
           const iceHit = barricadeRayHit(this.barricades, ox, oy, oz, dx, dy, dz, spec.range);
           const iceT = iceHit ? iceHit.t : Infinity;
-          // acerto: bot vivo mais próximo do raio (tolerância generosa no Y),
-          // só vale se estiver na frente do gelo (t < t do gelo).
+          // Parede no caminho também bloqueia (2026-12-11): antes o servidor
+          // não testava parede no tiro do jogador, então a bala atravessava
+          // a casa e acertava o bot atrás dela "sem explicação".
+          const wallTraw = rayHouseStructureIntersect(ox, oy, oz, dx, dy, dz, spec.range, this.mapId);
+          const wallT = wallTraw === null ? Infinity : wallTraw;
+          const blockT = Math.min(iceT, wallT);
+          // Acerto SÓ no corpo (2026-12-11, pedido do Gilberto: "a mira
+          // gruda nele... quando ele sai da mira a bala vai para ele").
+          // Antes a tolerância era 1,8 m de lado e 2,2 m na vertical — um
+          // ímã: tiro que passava longe do NPC ainda acertava. Agora a bala
+          // vai para onde a mira aponta: raio do corpo ~0,45 m (+0,1 de
+          // folga) e altura real do personagem em pé/agachado.
           let best = null, bestT = Infinity, bestPerp = Infinity;
           for (const bot of this.bots) {
             if (!bot.alive) continue;
             if (this.teamMode !== 'solo' && bot.teamId === me.teamId) continue; // sem fogo amigo
             const cx = bot.x - ox, cy = (bot.y + 1.2) - oy, cz = bot.z - oz;
             const t = cx * dx + cy * dy + cz * dz;
-            if (t < 0 || t > spec.range || t > iceT) continue;
+            if (t < 0 || t > spec.range || t > blockT) continue;
             const px = ox + dx * t, py = oy + dy * t, pz = oz + dz * t;
             const perp = Math.hypot(bot.x - px, bot.z - pz);
-            const vert = Math.abs((bot.y + 1.2) - py);
-            if (perp < 1.8 && vert < 2.2 && t < bestT) { best = bot; bestT = t; bestPerp = perp; }
+            const bodyTop = bot.y + (bot.crouching ? 1.3 : 1.85);
+            if (perp <= 0.55 && py >= bot.y - 0.05 && py <= bodyTop + 0.05 && t < bestT) {
+              best = bot; bestT = t; bestPerp = perp;
+            }
           }
-          // Nenhum bot na frente: o tiro bate no gelo, tira vida dele
-          // (150 HP: M416 quebra em 6 tiros, AWM em 2) e não acerta ninguém.
-          if (!best && iceHit) {
+          // Nenhum bot na frente: o tiro bate no que estiver mais perto —
+          // gelo (tira vida dele: 150 HP, M416 quebra em 6, AWM em 2) ou
+          // parede — e não acerta ninguém atrás.
+          if (!best && iceHit && iceT <= wallT) {
             damageBarricade(this, iceHit.barricade, spec.damage);
             this.shots.push({
               id: nextId('shot'), shooterId: me.id, weaponId: slot.weaponId,
               originX: ox, originY: oy, originZ: oz,
               hitX: iceHit.x, hitY: iceHit.y, hitZ: iceHit.z,
               hitBarricadeId: iceHit.barricade.id,
+            });
+            break;
+          }
+          if (!best && wallT !== Infinity) {
+            this.shots.push({
+              id: nextId('shot'), shooterId: me.id, weaponId: slot.weaponId,
+              originX: ox, originY: oy, originZ: oz,
+              hitX: ox + dx * wallT, hitY: oy + dy * wallT, hitZ: oz + dz * wallT,
+              hitWall: true,
             });
             break;
           }
