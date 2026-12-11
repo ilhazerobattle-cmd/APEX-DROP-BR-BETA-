@@ -60,7 +60,7 @@ export const LOBBY_MUSIC_VIBES: {
 
 export const DEFAULT_LOBBY_TRACK: AiLobbyTrack = {
   id: 'default_apex_theme',
-  title: 'Zona de Ruptura (Tema Padrão)',
+  title: 'Zona de Ruptura',
   vibe: 'trap_tatico',
   styleLabel: 'Trap Tático Eletrônico',
   moodDescription: 'Tema eletrônico padrão do lobby enquanto você prepara o esquadrão.',

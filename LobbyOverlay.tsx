@@ -54,6 +54,7 @@ import {
   type BackpackStyle,
   type BarricadeSkinId,
   type CharacterAppearance,
+  type CharacterGlbId,
   type ControlScheme,
   type GraphicsQuality,
   type HelmetStyle,
@@ -100,6 +101,11 @@ import { MASTER_SHIRT_ITEM_ID, getRankInfo, type LastRankedResult } from './rank
 import type { LobbyJumpTarget } from './PasseRupturaOverlay.tsx';
 import { ScopeGraphic } from './ScopeOverlay.tsx';
 import type { PcControlsConfig } from './controlsConfig.ts';
+import {
+  PERF_TIERS,
+  perfTierForQuality,
+  type PerfTier,
+} from './perfTiers.ts';
 
 interface LobbyOverlayProps {
   playerName: string;
@@ -112,6 +118,12 @@ interface LobbyOverlayProps {
   setResolutionId: (v: MsiResolutionId) => void;
   quality: GraphicsQuality;
   setQuality: (v: GraphicsQuality) => void;
+  /** Nível detectado automaticamente (núcleos/RAM/GPU) — base do "Auto". */
+  detectedPerfTier: PerfTier;
+  /** Nível escolhido manualmente no lobby (null = automático). */
+  manualPerfTier: PerfTier | null;
+  /** Limpa a escolha manual e volta ao nível detectado. */
+  onResetPerfTierAuto: () => void;
   targetFps: TargetFps;
   setTargetFps: (v: TargetFps) => void;
   autoOptimize: boolean;
@@ -271,6 +283,9 @@ export function LobbyOverlay({
   setResolutionId,
   quality,
   setQuality,
+  detectedPerfTier,
+  manualPerfTier,
+  onResetPerfTierAuto,
   targetFps,
   setTargetFps,
   autoOptimize,
@@ -520,16 +535,57 @@ export function LobbyOverlay({
     });
   };
 
+  // Níveis de Desempenho (perfTiers.ts): Leve / Equilibrado / Alto.
+  const perfTier = perfTierForQuality(quality);
   const qualityLabel =
     quality === 'realistic'
       ? 'Realista 3D'
       : quality === 'ultra'
       ? 'Ultra 3D'
-      : quality === 'high'
-      ? 'Alto 3D'
-      : quality === 'medium'
-      ? 'Médio 3D'
-      : 'Leve 3D';
+      : `${PERF_TIERS[perfTier].label} 3D`;
+
+  // Seletor de desempenho (usado no modal de configuração e no painel de
+  // configurações): 3 níveis + Auto. A escolha manual é salva no navegador
+  // e prevalece sobre a detecção; "Auto" limpa a escolha e volta ao nível
+  // detectado para este aparelho.
+  const renderPerfTierSelector = () => (
+    <div>
+      <div className="grid grid-cols-4 gap-1">
+        {(Object.keys(PERF_TIERS) as PerfTier[]).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setQuality(PERF_TIERS[t].quality)}
+            title={PERF_TIERS[t].description}
+            className={`rounded-lg border px-1 py-2 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              perfTier === t
+                ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                : 'border-white/12 bg-[#121820] text-slate-300 hover:border-white/30'
+            }`}
+          >
+            {PERF_TIERS[t].label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={onResetPerfTierAuto}
+          title={`Automático — nível detectado para este aparelho: ${PERF_TIERS[detectedPerfTier].label}`}
+          className={`rounded-lg border px-1 py-2 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            manualPerfTier === null
+              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+              : 'border-white/12 bg-[#121820] text-slate-300 hover:border-white/30'
+          }`}
+        >
+          Auto
+        </button>
+      </div>
+      <div className="mt-1 text-[10px] leading-snug text-slate-400">
+        {manualPerfTier === null
+          ? `Automático — detectado: ${PERF_TIERS[detectedPerfTier].label}. ${PERF_TIERS[perfTier].description}.`
+          : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}
+      </div>
+    </div>
+  );
 
   const filteredShop = SHOP_ITEMS.filter((it) => it.category === shopCat);
 
@@ -539,14 +595,15 @@ export function LobbyOverlay({
           public/rogue-hooded.glb não foi subido no GitHub). Faixa fina,
           uma linha, com X para fechar na sessão — antes era uma banda
           vermelha grande dominando o topo. NÃO remover: o GLB continua
-          faltando no GitHub e o Gilberto precisa saber. */}
+          faltando no GitHub e o Gilberto precisa saber. O arquivo muda
+          conforme o personagem escolhido no Operador. */}
       {characterGlbFailed && !rogueBannerDismissed && (
         <div className="pointer-events-auto z-40 flex shrink-0 items-center gap-2 rounded-lg border border-rose-400/60 bg-rose-950/90 px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-rose-100 shadow-xl">
           <span
             className="min-w-0 flex-1 truncate"
-            title="Personagem novo (Rogue) não carregou — suba o arquivo public/rogue-hooded.glb no GitHub e faça Manual Deploy. Sem ele, o personagem antigo aparece."
+            title={`Personagem novo não carregou — suba o arquivo public/${(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'char-paratrooper.glb' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'char-medic.glb' : (appearance.characterGlb ?? 'paratrooper') === 'infantry' ? 'char-infantry.glb' : (appearance.characterGlb ?? 'paratrooper') === 'human' ? 'char-human.glb' : (appearance.characterGlb ?? 'paratrooper') === 'barbarian' ? 'char-barbarian.glb' : (appearance.characterGlb ?? 'paratrooper') === 'mage' ? 'char-mage.glb' : 'rogue-hooded.glb'} no GitHub e faça Manual Deploy. Sem ele, o personagem antigo aparece.`}
           >
-            ⚠ Rogue não carregou — suba public/rogue-hooded.glb no GitHub e faça Manual Deploy.
+            ⚠ {(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'Paraquedista' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'Médica de Combate' : (appearance.characterGlb ?? 'paratrooper') === 'infantry' ? 'Soldado de Infantaria' : (appearance.characterGlb ?? 'paratrooper') === 'human' ? 'Soldado' : (appearance.characterGlb ?? 'paratrooper') === 'barbarian' ? 'Bárbaro' : (appearance.characterGlb ?? 'paratrooper') === 'mage' ? 'Mago' : 'Rogue'} não carregou — suba public/{(appearance.characterGlb ?? 'paratrooper') === 'paratrooper' ? 'char-paratrooper.glb' : (appearance.characterGlb ?? 'paratrooper') === 'medic' ? 'char-medic.glb' : (appearance.characterGlb ?? 'paratrooper') === 'infantry' ? 'char-infantry.glb' : (appearance.characterGlb ?? 'paratrooper') === 'human' ? 'char-human.glb' : (appearance.characterGlb ?? 'paratrooper') === 'barbarian' ? 'char-barbarian.glb' : (appearance.characterGlb ?? 'paratrooper') === 'mage' ? 'char-mage.glb' : 'rogue-hooded.glb'} no GitHub e faça Manual Deploy.
           </span>
           <button
             type="button"
@@ -811,30 +868,7 @@ export function LobbyOverlay({
                 <span className="text-xs font-bold text-white">Gráfico</span>
                 <span className="text-[11px] font-mono-hud text-amber-300">{qualityLabel}</span>
               </div>
-              <div className="grid grid-cols-5 gap-1">
-                {(
-                  [
-                    { id: 'realistic', label: 'Realista' },
-                    { id: 'ultra', label: 'Ultra' },
-                    { id: 'high', label: 'Alto' },
-                    { id: 'medium', label: 'Médio' },
-                    { id: 'low', label: 'Leve' },
-                  ] as const
-                ).map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => setQuality(q.id)}
-                    className={`rounded-lg border px-1 py-2 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      quality === q.id
-                        ? 'border-amber-400 bg-amber-500/15 text-amber-300'
-                        : 'border-white/12 bg-[#121820] text-slate-300 hover:border-white/30'
-                    }`}
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
+              {renderPerfTierSelector()}
               <div className="mt-2 grid grid-cols-4 gap-1.5">
                 {FPS_PRESETS.map((fpsOpt) => (
                   <button
@@ -1805,6 +1839,55 @@ export function LobbyOverlay({
                       </div>
                     </div>
 
+                    {/* Personagem 3D (2026-12-10, vinish.dev CC BY 4.0):
+                        Paraquedista é o PADRÃO (escolha do Gilberto na
+                        prévia), Médica de Combate é a segunda opção e
+                        Soldado de Infantaria é a terceira (arquivo
+                        enviado pelo Gilberto em 10/12/2026).
+                        "Soldado" é o humano REALISTA (MakeHuman, vsim).
+                        Rogue/Bárbaro/Mago são do pack KayKit (o Rogue
+                        é o personagem dos bots) — ficam só como opções
+                        extras. */}
+                    <div className="mb-3">
+                      <label className="block text-[11px] font-medium text-slate-300 mb-1.5">
+                        Personagem
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(
+                          [
+                            { id: 'paratrooper', name: 'Paraquedista', desc: 'Padrão · paraquedas' },
+                            { id: 'medic', name: 'Médica de Combate', desc: 'Humana realista' },
+                            { id: 'infantry', name: 'Soldado de Infantaria', desc: 'Humano realista · vinish' },
+                            { id: 'rogue', name: 'Rogue', desc: 'Capuz · bots' },
+                            { id: 'human', name: 'Soldado', desc: 'Humano realista' },
+                            { id: 'barbarian', name: 'Bárbaro', desc: 'Guerreiro · KayKit' },
+                            { id: 'mage', name: 'Mago', desc: 'Mago · KayKit' },
+                          ] as { id: CharacterGlbId; name: string; desc: string }[]
+                        ).map((c) => {
+                          const active = (appearance.characterGlb ?? 'paratrooper') === c.id;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => updateApp('characterGlb', c.id)}
+                              className={`rounded-lg border px-2.5 py-2 text-left cursor-pointer ${
+                                active
+                                  ? 'border-amber-400 bg-amber-400/15'
+                                  : 'border-white/15 bg-[#121820] hover:border-amber-400/50'
+                              }`}
+                            >
+                              <span className="block text-xs font-bold text-white">{c.name}</span>
+                              <span className="block text-[10px] text-slate-400">{c.desc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="mt-1 text-[10px] leading-snug text-slate-500">
+                        O personagem aparece no lobby e na partida. Se o arquivo do modelo não
+                        estiver no GitHub, o boneco antigo aparece e o aviso vermelho avisa.
+                      </p>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-medium text-slate-300 mb-1">
@@ -2347,32 +2430,7 @@ export function LobbyOverlay({
                           </span>
                         )}
                       </div>
-                      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
-                        {(
-                          [
-                            { id: 'realistic', label: 'Realista' },
-                            { id: 'ultra', label: 'Ultra' },
-                            { id: 'high', label: 'Alto' },
-                            { id: 'medium', label: 'Médio' },
-                            { id: 'low', label: 'Leve' },
-                          ] as const
-                        ).map((q) => (
-                          <button
-                            key={q.id}
-                            type="button"
-                            onClick={() => setQuality(q.id)}
-                            className={`rounded-lg border px-1 py-2 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                              quality === q.id
-                                ? q.id === 'realistic'
-                                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/50'
-                                  : 'border-amber-400 bg-amber-500/15 text-amber-300'
-                                : 'border-white/12 bg-[#121820] text-slate-300 hover:border-white/30'
-                            }`}
-                          >
-                            {q.label}
-                          </button>
-                        ))}
-                      </div>
+                      {renderPerfTierSelector()}
                     </div>
 
                     {/* Turbo Auto Optimization Toggle */}
@@ -2583,8 +2641,9 @@ export function LobbyOverlay({
 
       {/* Rodapé — sem marcador de versão (o "LOBBY v2 · GitHub" fica só
           na barra superior; antes aparecia 3x e o do rodapé era cortado). */}
-      <footer className="flex shrink-0 items-center justify-start gap-2 px-1 text-[11px] text-slate-400">
+      <footer className="flex shrink-0 flex-wrap items-center justify-start gap-x-2 gap-y-0.5 px-1 text-[11px] text-slate-400">
         <span className="leading-snug">Modo Battle Royale · Call de Voz · Barricadas APEX DROP BR</span>
+        <span className="leading-snug text-slate-500">· Personagens Paraquedista/Médica/Soldado de Infantaria: vinish.dev (CC BY 4.0) · Base Aérea (Aeroporto Militar): vinish.dev (CC BY 4.0)</span>
       </footer>
 
       {/* Painel da Ranqueada (patentes + Blusa Apex Drop BR) */}

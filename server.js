@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { groundHeightAt, HOUSES, WATER_LEVEL } from './terrain.js';
+import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint } from './terrain.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist');
@@ -130,8 +130,8 @@ const WEAPONS = {
   spas12: { name: 'SPAS-12 Tática', damage: 17, magSize: 8, reloadMs: 2200, range: 42 },
   awm: { name: 'AWM .338 Magnum', damage: 88, magSize: 5, reloadMs: 2600, range: 280 },
 };
-const VEHICLE_MAX_HP = { suv: 600, sedan: 420, buggy: 340, jeep: 650 };
-const VEHICLE_MAX_SPEED = { suv: 10.4, sedan: 11.1, buggy: 10.8, jeep: 10.0 };
+const VEHICLE_MAX_HP = { suv: 600, sedan: 420, buggy: 340, jeep: 650, sport: 380, pickup: 560 };
+const VEHICLE_MAX_SPEED = { suv: 10.4, sedan: 11.1, buggy: 10.8, jeep: 10.0, sport: 12.2, pickup: 10.6 };
 const DEFAULT_APPEARANCE = {
   helmetStyle: 'tactical_nvg', helmetColor: '#d6c4a0', visorColor: '#1a3b5c',
   maskStyle: 'v_respirator', scarfColor: '#d94e28', suitColor: '#baa382',
@@ -147,9 +147,16 @@ const LOOT_LABELS = {
   gelo: () => 'Barricada de Gelo', frag: () => 'Granada Frag', smoke: () => 'Granada de Fumaça',
   uav: () => 'UAV',
   vest: () => 'Colete', helmet: () => 'Capacete',
+  scope: (s) => (SCOPE_NAMES[s] || 'Mira'),
+};
+// Nomes das miras (espelho de SCOPES em protocol.ts — server.js é JS puro).
+const SCOPE_NAMES = {
+  scope_1x: 'Mira 1x Leve', red_dot: 'Red Dot Holográfica', scope_2x: 'Mira 2x Ciano Tática',
+  scope_3x: 'Mira 3x Caçadora', scope_4x: 'Mira 4x Mil-Dot Sniper', scope_5x: 'Mira 5x Dourada',
+  scope_6x: 'Mira 6x Precisão', scope_thermal: 'Mira 6x Térmica Ruptura', scope_awm: 'Mira AWM 8x',
 };
 // Loot / veículos da Ilha Aurora (copiados de worldData.ts — mapa ilha_aurora).
-const LOOT_DEFS = [{"id": "loot_1", "x": -19, "z": 9, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_2", "x": -13, "z": 12, "kind": "medkit", "weaponId": null}, {"id": "loot_3", "x": -15, "z": 7, "kind": "armor", "weaponId": null}, {"id": "loot_gelo_1", "x": -18, "z": 12, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_1", "x": -12, "z": 9, "kind": "frag", "weaponId": null}, {"id": "loot_4", "x": 16, "z": -13, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_5", "x": 21, "z": -10, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_6", "x": 18, "z": -14, "kind": "ammo", "weaponId": null}, {"id": "loot_smoke_1", "x": 15, "z": -10, "kind": "smoke", "weaponId": null}, {"id": "loot_uav_1", "x": 20, "z": -14, "kind": "uav", "weaponId": null}, {"id": "loot_7", "x": -8, "z": -108, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_8", "x": 0, "z": -108, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_9", "x": -4, "z": -105, "kind": "armor", "weaponId": null}, {"id": "loot_10", "x": -4, "z": -111, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_2", "x": -1, "z": -111, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_2", "x": -8, "z": -105, "kind": "frag", "weaponId": null}, {"id": "loot_uav_2", "x": 1, "z": -105, "kind": "uav", "weaponId": null}, {"id": "loot_11", "x": 13, "z": 116, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_12", "x": 19, "z": 118, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_13", "x": 16, "z": 113, "kind": "medkit", "weaponId": null}, {"id": "loot_14", "x": 18, "z": 113, "kind": "armor", "weaponId": null}, {"id": "loot_smoke_2", "x": 13, "z": 119, "kind": "smoke", "weaponId": null}, {"id": "loot_15", "x": -114, "z": -14, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_16", "x": -109, "z": -12, "kind": "armor", "weaponId": null}, {"id": "loot_17", "x": -111, "z": -16, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_3", "x": -114, "z": -11, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_3", "x": -109, "z": -16, "kind": "frag", "weaponId": null}, {"id": "loot_18", "x": 110, "z": 18, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_19", "x": 114, "z": 20, "kind": "medkit", "weaponId": null}, {"id": "loot_20", "x": 112, "z": 16, "kind": "ammo", "weaponId": null}, {"id": "loot_smoke_3", "x": 115, "z": 16, "kind": "smoke", "weaponId": null}, {"id": "loot_uav_3", "x": 109, "z": 20, "kind": "uav", "weaponId": null}, {"id": "loot_21", "x": 78, "z": -86, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_22", "x": 75, "z": -84, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_4", "x": 80, "z": -88, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_4", "x": 76, "z": -88, "kind": "frag", "weaponId": null}, {"id": "loot_23", "x": 8, "z": -48, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_24", "x": -52, "z": 6, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_25", "x": 54, "z": -6, "kind": "medkit", "weaponId": null}, {"id": "loot_26", "x": -8, "z": 58, "kind": "armor", "weaponId": null}, {"id": "loot_27", "x": -64, "z": -62, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_28", "x": 64, "z": 62, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_gelo_5", "x": 5, "z": 6, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_5", "x": -6, "z": -8, "kind": "frag", "weaponId": null}, {"id": "loot_smoke_4", "x": 42, "z": 42, "kind": "smoke", "weaponId": null}, {"id": "loot_uav_4", "x": -46, "z": 46, "kind": "uav", "weaponId": null}, {"id": "loot_29", "x": -60, "z": -58, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_30", "x": -56, "z": -56, "kind": "medkit", "weaponId": null}, {"id": "loot_31", "x": 26, "z": 34, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_32", "x": 30, "z": 36, "kind": "armor", "weaponId": null}, {"id": "loot_gelo_6", "x": 29, "z": 32, "kind": "gelo", "weaponId": null}, {"id": "loot_33", "x": 56, "z": 52, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_34", "x": 60, "z": 54, "kind": "ammo", "weaponId": null}, {"id": "loot_35", "x": -74, "z": 66, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_36", "x": -70, "z": 68, "kind": "medkit", "weaponId": null}, {"id": "loot_37", "x": 50, "z": -58, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_38", "x": 54, "z": -56, "kind": "armor", "weaponId": null}, {"id": "loot_39", "x": -90, "z": -62, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_40", "x": -86, "z": -60, "kind": "medkit", "weaponId": null}, {"id": "loot_41", "x": 86, "z": 78, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_gelo_7", "x": 90, "z": 80, "kind": "gelo", "weaponId": null}, {"id": "loot_42", "x": -54, "z": 52, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_43", "x": -50, "z": 54, "kind": "armor", "weaponId": null}, {"id": "loot_44", "x": 60, "z": 88, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_45", "x": 64, "z": 90, "kind": "medkit", "weaponId": null}, {"id": "loot_46", "x": 116, "z": -52, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_47", "x": 120, "z": -50, "kind": "medkit", "weaponId": null}, {"id": "loot_48", "x": -120, "z": 58, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_49", "x": -116, "z": 60, "kind": "armor", "weaponId": null}, {"id": "loot_50", "x": 36, "z": -118, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_51", "x": 40, "z": -116, "kind": "ammo", "weaponId": null}, {"id": "loot_52", "x": -130, "z": -78, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_53", "x": -126, "z": -76, "kind": "medkit", "weaponId": null}]
+const LOOT_DEFS = [{"id": "loot_1", "x": -19, "z": 9, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_2", "x": -13, "z": 12, "kind": "medkit", "weaponId": null}, {"id": "loot_3", "x": -15, "z": 7, "kind": "armor", "weaponId": null}, {"id": "loot_gelo_1", "x": -18, "z": 12, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_1", "x": -12, "z": 9, "kind": "frag", "weaponId": null}, {"id": "loot_4", "x": 16, "z": -13, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_5", "x": 21, "z": -10, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_6", "x": 18, "z": -14, "kind": "ammo", "weaponId": null}, {"id": "loot_smoke_1", "x": 15, "z": -10, "kind": "smoke", "weaponId": null}, {"id": "loot_uav_1", "x": 20, "z": -14, "kind": "uav", "weaponId": null}, {"id": "loot_7", "x": -8, "z": -108, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_8", "x": 0, "z": -108, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_9", "x": -4, "z": -105, "kind": "armor", "weaponId": null}, {"id": "loot_10", "x": -4, "z": -111, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_2", "x": -1, "z": -111, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_2", "x": -8, "z": -105, "kind": "frag", "weaponId": null}, {"id": "loot_uav_2", "x": 1, "z": -105, "kind": "uav", "weaponId": null}, {"id": "loot_11", "x": 13, "z": 116, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_12", "x": 19, "z": 118, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_13", "x": 16, "z": 113, "kind": "medkit", "weaponId": null}, {"id": "loot_14", "x": 18, "z": 113, "kind": "armor", "weaponId": null}, {"id": "loot_smoke_2", "x": 13, "z": 119, "kind": "smoke", "weaponId": null}, {"id": "loot_15", "x": -114, "z": -14, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_16", "x": -109, "z": -12, "kind": "armor", "weaponId": null}, {"id": "loot_17", "x": -111, "z": -16, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_3", "x": -114, "z": -11, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_3", "x": -109, "z": -16, "kind": "frag", "weaponId": null}, {"id": "loot_18", "x": 110, "z": 18, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_19", "x": 114, "z": 20, "kind": "medkit", "weaponId": null}, {"id": "loot_20", "x": 112, "z": 16, "kind": "ammo", "weaponId": null}, {"id": "loot_smoke_3", "x": 115, "z": 16, "kind": "smoke", "weaponId": null}, {"id": "loot_uav_3", "x": 109, "z": 20, "kind": "uav", "weaponId": null}, {"id": "loot_21", "x": 78, "z": -86, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_22", "x": 75, "z": -84, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_4", "x": 80, "z": -88, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_4", "x": 76, "z": -88, "kind": "frag", "weaponId": null}, {"id": "loot_23", "x": 8, "z": -48, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_24", "x": -52, "z": 6, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_25", "x": 54, "z": -6, "kind": "medkit", "weaponId": null}, {"id": "loot_26", "x": -8, "z": 58, "kind": "armor", "weaponId": null}, {"id": "loot_27", "x": -64, "z": -62, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_28", "x": 64, "z": 62, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_gelo_5", "x": 5, "z": 6, "kind": "gelo", "weaponId": null}, {"id": "loot_frag_5", "x": -6, "z": -8, "kind": "frag", "weaponId": null}, {"id": "loot_smoke_4", "x": 42, "z": 42, "kind": "smoke", "weaponId": null}, {"id": "loot_uav_4", "x": -46, "z": 46, "kind": "uav", "weaponId": null}, {"id": "loot_29", "x": -60, "z": -58, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_30", "x": -56, "z": -56, "kind": "medkit", "weaponId": null}, {"id": "loot_31", "x": 26, "z": 34, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_32", "x": 30, "z": 36, "kind": "armor", "weaponId": null}, {"id": "loot_gelo_6", "x": 29, "z": 32, "kind": "gelo", "weaponId": null}, {"id": "loot_33", "x": 56, "z": 52, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_34", "x": 60, "z": 54, "kind": "ammo", "weaponId": null}, {"id": "loot_35", "x": -74, "z": 66, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_36", "x": -70, "z": 68, "kind": "medkit", "weaponId": null}, {"id": "loot_37", "x": 50, "z": -58, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_38", "x": 54, "z": -56, "kind": "armor", "weaponId": null}, {"id": "loot_39", "x": -90, "z": -62, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_40", "x": -86, "z": -60, "kind": "medkit", "weaponId": null}, {"id": "loot_41", "x": 86, "z": 78, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_gelo_7", "x": 90, "z": 80, "kind": "gelo", "weaponId": null}, {"id": "loot_42", "x": -54, "z": 52, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_43", "x": -50, "z": 54, "kind": "armor", "weaponId": null}, {"id": "loot_44", "x": 60, "z": 88, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_45", "x": 64, "z": 90, "kind": "medkit", "weaponId": null}, {"id": "loot_46", "x": 116, "z": -52, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_47", "x": 120, "z": -50, "kind": "medkit", "weaponId": null}, {"id": "loot_48", "x": -120, "z": 58, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_49", "x": -116, "z": 60, "kind": "armor", "weaponId": null}, {"id": "loot_50", "x": 36, "z": -118, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_51", "x": 40, "z": -116, "kind": "ammo", "weaponId": null}, {"id": "loot_52", "x": -130, "z": -78, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_53", "x": -126, "z": -76, "kind": "medkit", "weaponId": null}, {"id": "loot_54", "x": -92, "z": -122, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_55", "x": -88, "z": -120, "kind": "medkit", "weaponId": null}, {"id": "loot_gelo_8", "x": -90, "z": -124, "kind": "gelo", "weaponId": null}, {"id": "loot_56", "x": -42, "z": -140, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_57", "x": -38, "z": -138, "kind": "armor", "weaponId": null}, {"id": "loot_58", "x": 118, "z": -92, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_59", "x": 122, "z": -90, "kind": "ammo", "weaponId": null}, {"id": "loot_60", "x": 148, "z": -14, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_61", "x": 152, "z": -12, "kind": "medkit", "weaponId": null}, {"id": "loot_62", "x": -142, "z": 20, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_63", "x": -138, "z": 22, "kind": "armor", "weaponId": null}, {"id": "loot_gelo_9", "x": -140, "z": 18, "kind": "gelo", "weaponId": null}, {"id": "loot_64", "x": -42, "z": 140, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_65", "x": -38, "z": 142, "kind": "ammo", "weaponId": null}, {"id": "loot_66", "x": 64, "z": 136, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_67", "x": 68, "z": 138, "kind": "medkit", "weaponId": null}, {"id": "loot_68", "x": -132, "z": -40, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_69", "x": -128, "z": -38, "kind": "armor", "weaponId": null}, {"id": "loot_70", "x": 64, "z": -12, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_71", "x": 68, "z": -10, "kind": "ammo", "weaponId": null}, {"id": "loot_gelo_10", "x": 66, "z": -14, "kind": "gelo", "weaponId": null}, {"id": "loot_72", "x": 98, "z": 114, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_73", "x": 102, "z": 116, "kind": "medkit", "weaponId": null}]
 // Coletes/capacetes e placas de armadura extras (perto dos clusters de loot).
 // Total de loot: 46 -> 64 itens. Colete protege o corpo, capacete a cabeça.
 const EXTRA_LOOT_DEFS = [
@@ -171,14 +178,65 @@ const EXTRA_LOOT_DEFS = [
   { id: 'loot_armor_5', x: 17, z: 114, kind: 'armor', weaponId: null },
   { id: 'loot_armor_6', x: -113, z: -13, kind: 'armor', weaponId: null },
   { id: 'loot_armor_7', x: 110, z: 19, kind: 'armor', weaponId: null },
+  // Loot das casas novas (2026-12-09: Farmácia, Bombeiros, Igreja e Rádio
+  // — Ilha Aurora; mesmos pontos de worldData.ts LOOT_SPAWNS).
+  { id: 'loot_farm_1', x: -47, z: -96, kind: 'weapon', weaponId: 'vector' },
+  { id: 'loot_farm_2', x: -44, z: -94, kind: 'medkit', weaponId: null },
+  { id: 'loot_farm_3', x: -48, z: -98, kind: 'armor', weaponId: null },
+  { id: 'loot_bomb_1', x: 94, z: -15, kind: 'weapon', weaponId: 'spas12' },
+  { id: 'loot_bomb_2', x: 98, z: -12, kind: 'medkit', weaponId: null },
+  { id: 'loot_bomb_3', x: 95, z: -17, kind: 'gelo', weaponId: null },
+  { id: 'loot_igreja_1', x: -31, z: 45, kind: 'weapon', weaponId: 'm416' },
+  { id: 'loot_igreja_2', x: -28, z: 48, kind: 'ammo', weaponId: null },
+  { id: 'loot_radio_1', x: 35, z: -97, kind: 'weapon', weaponId: 'awm' },
+  { id: 'loot_radio_2', x: 38, z: -94, kind: 'medkit', weaponId: null },
+  // Loot da Base Aérea (2026-12-10: aeroporto militar vinish, Ilha
+  // Aurora norte — mesmos pontos de worldData.ts LOOT_SPAWNS; a mira
+  // Mira 4x está em SCOPE_LOOT_DEFS como loot_scope_air_1).
+  { id: 'loot_air_1', x: 70, z: -164, kind: 'weapon', weaponId: 'm416' },
+  { id: 'loot_air_2', x: 38, z: -158, kind: 'weapon', weaponId: 'awm' },
+  { id: 'loot_air_3', x: 59, z: -157, kind: 'medkit', weaponId: null },
+  { id: 'loot_air_4', x: 73, z: -151, kind: 'armor', weaponId: null },
+  { id: 'loot_air_5', x: 36, z: -167, kind: 'gelo', weaponId: null },
+  { id: 'loot_air_6', x: 39, z: -161, kind: 'ammo', weaponId: null },
 ];
 LOOT_DEFS.push(...EXTRA_LOOT_DEFS);
+// Miras no chão (2026-12-09): 1 mira dentro de cada casa da Ilha Aurora + 6 em
+// campo aberto + loot das 8 casas novas do anel. Espelho de LOOT_SPAWNS em
+// worldData.ts (a lista do servidor é a autoritativa do loot).
+const SCOPE_LOOT_DEFS = [
+  {"id": "loot_scope_1", "x": -14, "z": 11, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_2", "x": 20, "z": -11, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_3", "x": -2, "z": -107, "kind": "scope", "scopeId": "scope_awm"}, {"id": "loot_scope_4", "x": 18, "z": 117, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_5", "x": -110, "z": -13, "kind": "scope", "scopeId": "scope_2x"},
+  {"id": "loot_scope_6", "x": 114, "z": 19, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_7", "x": 80, "z": -85, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_8", "x": -56, "z": -57, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_9", "x": 30, "z": 35, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_10", "x": 60, "z": 53, "kind": "scope", "scopeId": "scope_3x"},
+  {"id": "loot_scope_11", "x": -70, "z": 67, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_12", "x": 54, "z": -57, "kind": "scope", "scopeId": "scope_5x"}, {"id": "loot_scope_13", "x": -86, "z": -61, "kind": "scope", "scopeId": "scope_1x"}, {"id": "loot_scope_14", "x": 90, "z": 79, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_15", "x": -50, "z": 53, "kind": "scope", "scopeId": "scope_3x"},
+  {"id": "loot_scope_16", "x": 64, "z": 89, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_17", "x": 120, "z": -51, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_18", "x": -116, "z": 59, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_19", "x": 40, "z": -117, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_20", "x": -36, "z": 89, "kind": "scope", "scopeId": "scope_2x"},
+  {"id": "loot_scope_21", "x": -126, "z": -77, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_22", "x": -88, "z": -121, "kind": "scope", "scopeId": "scope_5x"}, {"id": "loot_scope_23", "x": -38, "z": -139, "kind": "scope", "scopeId": "scope_6x"}, {"id": "loot_scope_24", "x": 122, "z": -91, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_25", "x": 152, "z": -13, "kind": "scope", "scopeId": "scope_2x"},
+  {"id": "loot_scope_26", "x": -138, "z": 21, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_27", "x": -38, "z": 141, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_28", "x": 68, "z": 137, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_29", "x": -128, "z": -39, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_30", "x": 68, "z": -11, "kind": "scope", "scopeId": "scope_5x"},
+  {"id": "loot_scope_31", "x": 102, "z": 115, "kind": "scope", "scopeId": "scope_6x"}, {"id": "loot_scope_32", "x": 187, "z": 46, "kind": "scope", "scopeId": "scope_6x"}, {"id": "loot_scope_33", "x": -183, "z": -44, "kind": "scope", "scopeId": "scope_5x"}, {"id": "loot_scope_34", "x": 47, "z": 196, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_35", "x": -43, "z": -194, "kind": "scope", "scopeId": "scope_1x"},
+  {"id": "loot_scope_36", "x": 152, "z": 136, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_37", "x": -148, "z": 136, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_38", "x": 137, "z": -164, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_39", "x": -163, "z": -134, "kind": "scope", "scopeId": "scope_4x"}, {"id": "loot_scope_open_1", "x": 10, "z": -46, "kind": "scope", "scopeId": "scope_1x"},
+  {"id": "loot_scope_open_2", "x": -50, "z": 8, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_open_3", "x": 56, "z": -4, "kind": "scope", "scopeId": "scope_1x"}, {"id": "loot_scope_open_4", "x": -6, "z": 60, "kind": "scope", "scopeId": "scope_2x"}, {"id": "loot_scope_open_5", "x": -62, "z": -60, "kind": "scope", "scopeId": "scope_3x"}, {"id": "loot_scope_open_6", "x": 62, "z": 64, "kind": "scope", "scopeId": "scope_1x"}, {"id": "loot_scope_air_1", "x": 65, "z": -154, "kind": "scope", "scopeId": "scope_4x"},
+  {"id": "loot_74", "x": 183, "z": 44, "kind": "weapon", "weaponId": "awm"}, {"id": "loot_75", "x": 187, "z": 47, "kind": "medkit"}, {"id": "loot_76", "x": 185, "z": 43, "kind": "armor"}, {"id": "loot_77", "x": -187, "z": -46, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_78", "x": -183, "z": -43, "kind": "medkit"},
+  {"id": "loot_79", "x": -185, "z": -47, "kind": "armor"}, {"id": "loot_80", "x": 43, "z": 194, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_81", "x": 47, "z": 197, "kind": "medkit"}, {"id": "loot_82", "x": 45, "z": 193, "kind": "armor"}, {"id": "loot_83", "x": -47, "z": -196, "kind": "weapon", "weaponId": "vector"},
+  {"id": "loot_84", "x": -43, "z": -193, "kind": "medkit"}, {"id": "loot_85", "x": -45, "z": -197, "kind": "armor"}, {"id": "loot_86", "x": 148, "z": 134, "kind": "weapon", "weaponId": "spas12"}, {"id": "loot_87", "x": 152, "z": 137, "kind": "medkit"}, {"id": "loot_88", "x": 150, "z": 133, "kind": "armor"},
+  {"id": "loot_89", "x": -152, "z": 134, "kind": "weapon", "weaponId": "m416"}, {"id": "loot_90", "x": -148, "z": 137, "kind": "medkit"}, {"id": "loot_91", "x": -150, "z": 133, "kind": "armor"}, {"id": "loot_92", "x": 133, "z": -166, "kind": "weapon", "weaponId": "vector"}, {"id": "loot_93", "x": 137, "z": -163, "kind": "medkit"},
+  {"id": "loot_94", "x": 135, "z": -167, "kind": "armor"}, {"id": "loot_95", "x": -167, "z": -136, "kind": "weapon", "weaponId": "akm"}, {"id": "loot_96", "x": -163, "z": -133, "kind": "medkit"}, {"id": "loot_97", "x": -165, "z": -137, "kind": "armor"}
+];
+LOOT_DEFS.push(...SCOPE_LOOT_DEFS);
+// Loot do Cânion Rubro (copiados de worldData.ts — mapa canyon_rubro).
+// O servidor escolhe a lista pelo mapId da sala (Ilha usa LOOT_DEFS).
+const CANYON_LOOT_DEFS = [{"id": "cloot_1", "x": -17, "z": -18, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_2", "x": -11, "z": -20, "kind": "medkit", "weaponId": null}, {"id": "cloot_3", "x": -13, "z": -15, "kind": "armor", "weaponId": null}, {"id": "cloot_gelo_1", "x": -15, "z": -14, "kind": "gelo", "weaponId": null}, {"id": "cloot_4", "x": 24, "z": 24, "kind": "weapon", "weaponId": "spas12"}, {"id": "cloot_5", "x": 27, "z": 26, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_6", "x": 21, "z": 22, "kind": "ammo", "weaponId": null}, {"id": "cloot_gelo_2", "x": 23, "z": 27, "kind": "gelo", "weaponId": null}, {"id": "cloot_7", "x": 3, "z": -104, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_8", "x": 9, "z": -104, "kind": "weapon", "weaponId": "awm"}, {"id": "cloot_9", "x": 6, "z": -101, "kind": "armor", "weaponId": null}, {"id": "cloot_10", "x": 6, "z": -107, "kind": "medkit", "weaponId": null}, {"id": "cloot_gelo_3", "x": 9, "z": -107, "kind": "gelo", "weaponId": null}, {"id": "cloot_11", "x": -12, "z": 112, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_12", "x": -15, "z": 114, "kind": "weapon", "weaponId": "spas12"}, {"id": "cloot_13", "x": -9, "z": 110, "kind": "medkit", "weaponId": null}, {"id": "cloot_14", "x": -14, "z": 109, "kind": "armor", "weaponId": null}, {"id": "cloot_15", "x": 112, "z": -16, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_16", "x": 115, "z": -14, "kind": "armor", "weaponId": null}, {"id": "cloot_17", "x": 109, "z": -18, "kind": "medkit", "weaponId": null}, {"id": "cloot_gelo_4", "x": 112, "z": -19, "kind": "gelo", "weaponId": null}, {"id": "cloot_18", "x": -110, "z": 16, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_19", "x": -112, "z": 18, "kind": "medkit", "weaponId": null}, {"id": "cloot_20", "x": -108, "z": 14, "kind": "ammo", "weaponId": null}, {"id": "cloot_21", "x": -82, "z": -78, "kind": "weapon", "weaponId": "awm"}, {"id": "cloot_22", "x": -84, "z": -76, "kind": "medkit", "weaponId": null}, {"id": "cloot_gelo_5", "x": -80, "z": -80, "kind": "gelo", "weaponId": null}, {"id": "cloot_23", "x": 6, "z": -48, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_24", "x": -52, "z": -6, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_25", "x": 54, "z": 6, "kind": "medkit", "weaponId": null}, {"id": "cloot_26", "x": 8, "z": 58, "kind": "armor", "weaponId": null}, {"id": "cloot_27", "x": 62, "z": -58, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_28", "x": -62, "z": 62, "kind": "weapon", "weaponId": "spas12"}, {"id": "cloot_gelo_6", "x": -6, "z": 12, "kind": "gelo", "weaponId": null}, {"id": "cloot_frag_1", "x": -12, "z": -17, "kind": "frag", "weaponId": null}, {"id": "cloot_smoke_1", "x": 25, "z": 21, "kind": "smoke", "weaponId": null}, {"id": "cloot_uav_1", "x": 4, "z": -107, "kind": "uav", "weaponId": null}, {"id": "cloot_frag_2", "x": 114, "z": -17, "kind": "frag", "weaponId": null}, {"id": "cloot_smoke_2", "x": -10, "z": 114, "kind": "smoke", "weaponId": null}, {"id": "cloot_uav_2", "x": -83, "z": -80, "kind": "uav", "weaponId": null}, {"id": "cloot_frag_3", "x": 14, "z": -4, "kind": "frag", "weaponId": null}, {"id": "cloot_smoke_3", "x": -34, "z": 28, "kind": "smoke", "weaponId": null}, {"id": "cloot_29", "x": -60, "z": -58, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_30", "x": -56, "z": -56, "kind": "medkit", "weaponId": null}, {"id": "cloot_31", "x": 32, "z": -40, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_32", "x": 36, "z": -38, "kind": "armor", "weaponId": null}, {"id": "cloot_gelo_7", "x": 35, "z": -42, "kind": "gelo", "weaponId": null}, {"id": "cloot_33", "x": 68, "z": 20, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_34", "x": 72, "z": 22, "kind": "ammo", "weaponId": null}, {"id": "cloot_35", "x": -74, "z": 66, "kind": "weapon", "weaponId": "spas12"}, {"id": "cloot_36", "x": -70, "z": 68, "kind": "medkit", "weaponId": null}, {"id": "cloot_37", "x": 50, "z": -58, "kind": "weapon", "weaponId": "awm"}, {"id": "cloot_38", "x": 54, "z": -56, "kind": "armor", "weaponId": null}, {"id": "cloot_39", "x": -90, "z": 40, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_40", "x": -86, "z": 42, "kind": "medkit", "weaponId": null}, {"id": "cloot_41", "x": 86, "z": -78, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_gelo_8", "x": 90, "z": -76, "kind": "gelo", "weaponId": null}, {"id": "cloot_42", "x": -54, "z": 52, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_43", "x": -50, "z": 54, "kind": "armor", "weaponId": null}, {"id": "cloot_44", "x": 60, "z": -88, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_45", "x": 64, "z": -86, "kind": "medkit", "weaponId": null}, {"id": "cloot_46", "x": -140, "z": -60, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_47", "x": -136, "z": -58, "kind": "medkit", "weaponId": null}, {"id": "cloot_gelo_9", "x": -138, "z": -62, "kind": "gelo", "weaponId": null}, {"id": "cloot_48", "x": -14, "z": 60, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_49", "x": -10, "z": 62, "kind": "armor", "weaponId": null}, {"id": "cloot_50", "x": 102, "z": 110, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_51", "x": 106, "z": 112, "kind": "ammo", "weaponId": null}, {"id": "cloot_52", "x": 128, "z": 78, "kind": "weapon", "weaponId": "spas12"}, {"id": "cloot_53", "x": 132, "z": 80, "kind": "medkit", "weaponId": null}, {"id": "cloot_54", "x": -94, "z": 120, "kind": "weapon", "weaponId": "awm"}, {"id": "cloot_55", "x": -90, "z": 122, "kind": "armor", "weaponId": null}, {"id": "cloot_56", "x": 52, "z": -130, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_57", "x": 56, "z": -128, "kind": "ammo", "weaponId": null}, {"id": "cloot_gelo_10", "x": 54, "z": -132, "kind": "gelo", "weaponId": null}, {"id": "cloot_58", "x": -58, "z": -140, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_59", "x": -54, "z": -138, "kind": "medkit", "weaponId": null}, {"id": "cloot_60", "x": 136, "z": -62, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_61", "x": 140, "z": -60, "kind": "armor", "weaponId": null}, {"id": "cloot_farm_1", "x": -41, "z": -96, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_farm_2", "x": -38, "z": -94, "kind": "medkit", "weaponId": null}, {"id": "cloot_bomb_1", "x": -97, "z": -27, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_bomb_2", "x": -94, "z": -24, "kind": "armor", "weaponId": null}, {"id": "cloot_igreja_1", "x": 99, "z": 69, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_igreja_2", "x": 102, "z": 72, "kind": "medkit", "weaponId": null}, {"id": "cloot_air_1", "x": -40, "z": 186, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_air_2", "x": -72, "z": 192, "kind": "weapon", "weaponId": "awm"}, {"id": "cloot_air_3", "x": -51, "z": 193, "kind": "medkit", "weaponId": null}, {"id": "cloot_air_4", "x": -37, "z": 199, "kind": "armor", "weaponId": null}, {"id": "cloot_air_5", "x": -74, "z": 183, "kind": "gelo", "weaponId": null}, {"id": "cloot_air_6", "x": -71, "z": 189, "kind": "ammo", "weaponId": null}, {"id": "cloot_62", "x": 168, "z": 29, "kind": "weapon", "weaponId": "awm"}, {"id": "cloot_63", "x": 172, "z": 32, "kind": "medkit", "weaponId": null}, {"id": "cloot_64", "x": 170, "z": 28, "kind": "armor", "weaponId": null}, {"id": "cloot_65", "x": -172, "z": -31, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_66", "x": -168, "z": -28, "kind": "medkit", "weaponId": null}, {"id": "cloot_67", "x": -170, "z": -32, "kind": "armor", "weaponId": null}, {"id": "cloot_68", "x": 28, "z": 179, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_69", "x": 32, "z": 182, "kind": "medkit", "weaponId": null}, {"id": "cloot_70", "x": 30, "z": 178, "kind": "armor", "weaponId": null}, {"id": "cloot_71", "x": -32, "z": -181, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_72", "x": -28, "z": -178, "kind": "medkit", "weaponId": null}, {"id": "cloot_73", "x": -30, "z": -182, "kind": "armor", "weaponId": null}, {"id": "cloot_74", "x": 123, "z": 134, "kind": "weapon", "weaponId": "spas12"}, {"id": "cloot_75", "x": 127, "z": 137, "kind": "medkit", "weaponId": null}, {"id": "cloot_76", "x": 125, "z": 133, "kind": "armor", "weaponId": null}, {"id": "cloot_77", "x": -127, "z": -136, "kind": "weapon", "weaponId": "m416"}, {"id": "cloot_78", "x": -123, "z": -133, "kind": "medkit", "weaponId": null}, {"id": "cloot_79", "x": -125, "z": -137, "kind": "armor", "weaponId": null}, {"id": "cloot_80", "x": 183, "z": -96, "kind": "weapon", "weaponId": "vector"}, {"id": "cloot_81", "x": 187, "z": -93, "kind": "medkit", "weaponId": null}, {"id": "cloot_82", "x": 185, "z": -97, "kind": "armor", "weaponId": null}, {"id": "cloot_83", "x": -187, "z": 94, "kind": "weapon", "weaponId": "akm"}, {"id": "cloot_84", "x": -183, "z": 97, "kind": "medkit", "weaponId": null}, {"id": "cloot_85", "x": -185, "z": 93, "kind": "armor", "weaponId": null}];
+const CANYON_SCOPE_LOOT_DEFS = [{"id": "cloot_scope_1", "x": -12, "z": -17, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_2", "x": 26, "z": 25, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_3", "x": 8, "z": -103, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_4", "x": -10, "z": 113, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_5", "x": 114, "z": -15, "kind": "scope", "scopeId": "scope_awm"}, {"id": "cloot_scope_6", "x": -108, "z": 17, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_7", "x": -80, "z": -77, "kind": "scope", "scopeId": "scope_5x"}, {"id": "cloot_scope_8", "x": -56, "z": -57, "kind": "scope", "scopeId": "scope_6x"}, {"id": "cloot_scope_9", "x": 36, "z": -39, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_10", "x": 72, "z": 21, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_11", "x": -70, "z": 67, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_12", "x": 54, "z": -57, "kind": "scope", "scopeId": "scope_5x"}, {"id": "cloot_scope_13", "x": -86, "z": 41, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_14", "x": 90, "z": -77, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_15", "x": -50, "z": 53, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_16", "x": 64, "z": -87, "kind": "scope", "scopeId": "scope_5x"}, {"id": "cloot_scope_17", "x": -36, "z": 89, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_18", "x": -136, "z": -59, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_19", "x": -10, "z": 61, "kind": "scope", "scopeId": "scope_1x"}, {"id": "cloot_scope_20", "x": 106, "z": 111, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_21", "x": 132, "z": 79, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_22", "x": -90, "z": 121, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_23", "x": 56, "z": -129, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_24", "x": -54, "z": -139, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_25", "x": 140, "z": -61, "kind": "scope", "scopeId": "scope_6x"}, {"id": "cloot_scope_26", "x": 172, "z": 31, "kind": "scope", "scopeId": "scope_6x"}, {"id": "cloot_scope_27", "x": -168, "z": -29, "kind": "scope", "scopeId": "scope_5x"}, {"id": "cloot_scope_28", "x": 32, "z": 181, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_29", "x": -28, "z": -179, "kind": "scope", "scopeId": "scope_1x"}, {"id": "cloot_scope_30", "x": 127, "z": 136, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_31", "x": -123, "z": -134, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_32", "x": 187, "z": -94, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_33", "x": -183, "z": 96, "kind": "scope", "scopeId": "scope_4x"}, {"id": "cloot_scope_open_1", "x": 12, "z": -22, "kind": "scope", "scopeId": "scope_1x"}, {"id": "cloot_scope_open_2", "x": -14, "z": 38, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_open_3", "x": 84, "z": 22, "kind": "scope", "scopeId": "scope_1x"}, {"id": "cloot_scope_open_4", "x": -86, "z": -14, "kind": "scope", "scopeId": "scope_2x"}, {"id": "cloot_scope_open_5", "x": 20, "z": 98, "kind": "scope", "scopeId": "scope_1x"}, {"id": "cloot_scope_open_6", "x": -18, "z": -92, "kind": "scope", "scopeId": "scope_3x"}, {"id": "cloot_scope_air_1", "x": -45, "z": 196, "kind": "scope", "scopeId": "scope_4x"}];
+CANYON_LOOT_DEFS.push(...CANYON_SCOPE_LOOT_DEFS);
+
 const VEHICLE_DEFS = [
   { id: 'veh_suv_center', type: 'suv', x: 6, z: 12, yaw: -0.785 },
   { id: 'veh_sedan_north', type: 'sedan', x: -8, z: -84, yaw: Math.PI },
   { id: 'veh_buggy_east', type: 'buggy', x: 88, z: 6, yaw: -1.571 },
   { id: 'veh_jeep_west', type: 'jeep', x: -86, z: -6, yaw: 1.571 },
   { id: 'veh_buggy_south', type: 'buggy', x: -6, z: 96, yaw: 0 },
+  // Novos veículos (2026-12-09, Kenney Car Kit 3.1, CC0): esportivo no
+  // centro e caminhonete no norte — mesmos pontos de worldData.ts.
+  { id: 'veh_sport_center', type: 'sport', x: 40, z: 26, yaw: -1.571 },
+  { id: 'veh_pickup_north', type: 'pickup', x: -30, z: -40, yaw: 1.571 },
 ];
 
 // Altura do chão: fórmula EXATA de worldData.ts, importada de terrain.js.
@@ -188,8 +246,9 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // Linha de visão (Free Fire): o segmento entre dois pontos cruza alguma casa?
 // Usa o retângulo (x/z) de cada casa de worldData.ts. Sem isso os bots
 // atiravam através das paredes.
-function losClear(ax, az, bx, bz) {
-  for (const h of HOUSES) {
+function losClear(ax, az, bx, bz, houses = HOUSES) {
+  for (const h of houses) {
+    if (h.style === 'airfield') continue; // Base Aérea é pátio aberto — o retângulo 90×90 não bloqueia a visão (só as construções, via colisores 3D)
     const minX = h.x - h.width / 2, maxX = h.x + h.width / 2;
     const minZ = h.z - h.depth / 2, maxZ = h.z + h.depth / 2;
     const dx = bx - ax, dz = bz - az;
@@ -244,20 +303,25 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 let seq = 0;
 const nextId = (p) => `${p}_${Date.now().toString(36)}_${(seq++).toString(36)}`;
 
-function makePlayer(id, name, isBot, x, z, appearance) {
+function makePlayer(id, name, isBot, x, z, appearance, mapId = 'ilha_aurora') {
   return {
     id, name, isBot, alive: true,
-    x, y: groundHeightAt(x, z), z,
+    x, y: groundHeightAt(x, z, mapId), z,
     yaw: rand(0, Math.PI * 2), pitch: 0, vx: 0, vz: 0,
     hp: 100, maxHp: 100, armor: 0, maxArmor: 50, armorPlates: 1,
     evoTier: 1, damageDealt: 0,
     vestLevel: 0, helmetLevel: 0, // 0 = sem, 1/2/3 = proteção real
     crouching: false, sprinting: false, inVehicleId: null,
     activeSlot: 0,
-    weapons: [
-      { weaponId: 'm416', ammo: 30, reserve: 90 },
-      { weaponId: 'p18c', ammo: 15, reserve: 45 },
-    ],
+    // Estilo Free Fire: o jogador humano cai de mãos vazias e pega a
+    // arma no chão depois de pousar. Os bots mantêm o loadout inicial
+    // porque não pegam loot — sem ele nunca atirariam.
+    weapons: isBot
+      ? [
+          { weaponId: 'm416', ammo: 30, reserve: 90 },
+          { weaponId: 'p18c', ammo: 15, reserve: 45 },
+        ]
+      : [],
     medkits: 1, barricades: 2, fragGrenades: 1, smokeGrenades: 1,
     uavCharges: 1, uavUntil: 0, kills: 0, streak: 0, reloadingUntil: 0,
     teamId: null, dropPhase: 'landed',
@@ -266,12 +330,6 @@ function makePlayer(id, name, isBot, x, z, appearance) {
 }
 
 // ---------------------------------------------------------------- partida
-// Sala compartilhada: várias pessoas na mesma partida (até MAX_HUMANS_PER_ROOM),
-// só nos primeiros ROOM_JOIN_WINDOW_MS. Cada pessoa que entra tira um bot.
-const MAX_HUMANS_PER_ROOM = 4;
-const ROOM_JOIN_WINDOW_MS = 20000;
-const openRooms = new Set();
-
 class Match {
   constructor(ws, join) {
     this.ws = ws;
@@ -282,22 +340,44 @@ class Match {
     this.teamMode = ['solo', 'duo', 'trio', 'squad'].includes(join.teamMode) ? join.teamMode : 'solo';
     this.teamSize = TEAM_SIZE[this.teamMode];
     this.playerTeamId = this.teamMode === 'solo' ? (join.teamId || null) : 'T0';
-    // Avião da queda inicial: cruza o mapa numa direção aleatória.
+    // Avião da queda inicial (2026-12-09, sem fase dentro do avião): ele
+    // só cruza o mapa voando (visual, snapshot.helicopter kind 'plane').
+    // Jogador e bots JÁ começam caindo no céu (dropPhase 'skydive'),
+    // espalhados ao longo da rota do avião, como no Ilha Zero.
     const planeAngle = Math.random() * Math.PI * 2;
     const pdx = Math.cos(planeAngle), pdz = Math.sin(planeAngle);
     this.plane = {
-      startX: -pdx * 230, startZ: -pdz * 230,
-      endX: pdx * 230, endZ: pdz * 230,
+      startX: -pdx * 265, startZ: -pdz * 265,
+      endX: pdx * 265, endZ: pdz * 265,
       dirX: pdx, dirZ: pdz, yaw: Math.atan2(-pdx, -pdz),
     };
-    // Sem avião de partida: o jogador começa já em queda livre (fase
-    // 'skydive'). O avião só aparece no voo do airdrop (kind 'supply').
-    this.helicopter = null;
+    // Ponto de spawn no céu: ao longo da rota do avião (t 0..1) com
+    // deslocamento lateral, na altitude do avião. QUEDA NA TERRA
+    // (2026-12-10, pedido do Gilberto: "cair na Terra porque tá caindo
+    // na água"): o ponto sorteado tem que ser TERRA (isLandPoint) — a
+    // rota do avião cruza o mar ao redor da Ilha e o canal do oásis no
+    // Cânion, então sortear sem checar caía na água na maioria das
+    // vezes. Depois de 16 tentativas, usa a terra mais próxima do meio
+    // da rota (centro do mapa).
+    const spawnInSky = () => {
+      for (let i = 0; i < 16; i++) {
+        const t = Math.random();
+        const lat = rand(-45, 45);
+        const x = this.plane.startX + (this.plane.endX - this.plane.startX) * t + (-pdz) * lat;
+        const z = this.plane.startZ + (this.plane.endZ - this.plane.startZ) * t + pdx * lat;
+        if (isLandPoint(x, z, this.mapId)) return { x, z };
+      }
+      return nearestLandPoint(0, 0, this.mapId);
+    };
+    this.helicopter = {
+      id: 'plane_1', kind: 'plane',
+      x: this.plane.startX, y: PLANE_ALTITUDE, z: this.plane.startZ,
+      yaw: this.plane.yaw, dropX: this.plane.endX, dropZ: this.plane.endZ, dropped: false,
+    };
     this.supplyFlight = null; // voo do airdrop em andamento, se houver
     this.airdropsSpawned = 0; // quantos airdrops já caíram nesta partida
     this.tick = 0;
     this.startedAt = Date.now();
-    openRooms.add(this); // aberta para novas pessoas nos primeiros 20 s
     this.phase = 'active';
     this.winnerName = null;
     this.finishedAt = 0;
@@ -319,30 +399,38 @@ class Match {
     this.firstBlood = false;
     this.lastPlayerShotAt = 0; // para os bots 'ouvirem' o tiro do jogador
     this.zone = {
-      phase: 0, centerX: 0, centerZ: 0, radius: 200,
-      targetCenterX: 0, targetCenterZ: 0, targetRadius: 200,
+      phase: 0, centerX: 0, centerZ: 0, radius: 230,
+      targetCenterX: 0, targetCenterZ: 0, targetRadius: 230,
       nextShrinkIn: 30, shrinking: false, damagePerSec: 2,
     };
     this.weather = { type: 'clear', intensity: 0, nextChangeIn: 45, locked: false };
-    this.loot = LOOT_DEFS.map((d) => ({
+    // Loot por mapa (2026-12-10, merge final): a sala do Cânion usa os
+    // loots do Cânion (cloot_*), a da Ilha usa LOOT_DEFS. Antes o Cânion
+    // mostrava o loot da Ilha nas coordenadas erradas.
+    const lootDefs = this.mapId === 'canyon_rubro' ? CANYON_LOOT_DEFS : LOOT_DEFS;
+    this.loot = lootDefs.map((d) => ({
       id: d.id, kind: d.kind, weaponId: d.weaponId || undefined,
+      scopeId: d.scopeId || undefined,
       level: d.level || undefined,
-      x: d.x, y: groundHeightAt(d.x, d.z) + 0.4, z: d.z,
+      x: d.x, y: groundHeightAt(d.x, d.z, this.mapId) + 0.4, z: d.z,
       label: d.kind === 'vest' ? `Colete Nv.${d.level || 1}`
         : d.kind === 'helmet' ? `Capacete Nv.${d.level || 1}`
+        : d.kind === 'scope' ? (SCOPE_NAMES[d.scopeId] || 'Mira')
         : LOOT_LABELS[d.kind](d.weaponId),
     }));
     this.vehicles = VEHICLE_DEFS.map((v) => ({
-      id: v.id, type: v.type, x: v.x, y: groundHeightAt(v.x, v.z), z: v.z,
+      id: v.id, type: v.type, x: v.x, y: groundHeightAt(v.x, v.z, this.mapId), z: v.z,
       yaw: v.yaw, speed: 0, steer: 0, hp: VEHICLE_MAX_HP[v.type],
       maxHp: VEHICLE_MAX_HP[v.type], driverId: null,
     }));
-    // Todo mundo começa DENTRO DO AVIÃO (dropPhase 'plane'): jogador no
-    // centro do avião, bots com pequeno deslocamento lateral para não
-    // empilharem no mesmo ponto. Cada bot pula em hora diferente e cai num
-    // ponto aleatório perto da rota do avião.
-    this.humans = []; // [{ player, ws }] — todas as pessoas reais da sala
-    this.player = this.spawnHuman(ws, join);
+    // Todo mundo começa JÁ CAINDO NO CÉU (dropPhase 'skydive'), espalhado
+    // ao longo da rota do avião, na altitude do avião. O paraquedas abre
+    // sozinho aos ~20 m do chão (cliente) e a descida leva ~7 s.
+    const pSpawn = spawnInSky();
+    this.player = makePlayer(this.playerId, this.playerName, false, pSpawn.x, pSpawn.z, join.appearance, this.mapId);
+    this.player.teamId = this.playerTeamId;
+    this.player.dropPhase = 'skydive';
+    this.player.y = PLANE_ALTITUDE;
     this.bots = [];
     // ~30 bots em todo modo: total da partida vem de TEAM_TOTAL; o jogador
     // é o nº 0 do time T0 e cada bot nº n cai no time floor(n / teamSize).
@@ -351,14 +439,35 @@ class Match {
     // -> T0, ... n=28..31 -> T7 (8 times). No Solo todos têm teamId null (FFA).
     const botCount = TEAM_TOTAL[this.teamMode] - 1;
     for (let i = 0; i < botCount; i++) {
-      const bot = makePlayer(nextId('bot'), pick(BOT_NAMES) + '_' + (i + 1), true, this.plane.startX, this.plane.startZ, null);
+      const bSpawn = spawnInSky();
+      const bot = makePlayer(nextId('bot'), pick(BOT_NAMES) + '_' + (i + 1), true, bSpawn.x, bSpawn.z, null, this.mapId);
       bot.teamId = this.teamMode === 'solo' ? null : ('T' + Math.floor((i + 1) / this.teamSize));
       bot.dropPhase = 'skydive';
       bot.y = PLANE_ALTITUDE;
-      bot.x = clamp(bot.x + rand(-40, 40), -204, 204);
-      bot.z = clamp(bot.z + rand(-40, 40), -204, 204);
-      bot.landX = clamp(bot.x + rand(-60, 60), -170, 170);
-      bot.landZ = clamp(bot.z + rand(-60, 60), -170, 170);
+      // Ponto de pouso na TERRA (2026-12-10, mesmo conserto da queda na
+      // água): sorteia perto do spawn até achar terra; se não achar em
+      // 12 tentativas, usa a terra mais próxima do spawn. Sem isso o
+      // alvo caía no mar (o quadrado ±170 tem ~20% de água na Ilha).
+      // O caminho reto spawn -> alvo também tem que ser terra (5 amostras):
+      // sem isso o bot cruzaria uma baía e pousaria na água no meio do
+      // caminho.
+      const landTarget = (() => {
+        for (let i = 0; i < 12; i++) {
+          const tx = clamp(bSpawn.x + rand(-60, 60), -170, 170);
+          const tz = clamp(bSpawn.z + rand(-60, 60), -170, 170);
+          if (!isLandPoint(tx, tz, this.mapId)) continue;
+          let pathOk = true;
+          for (let s = 1; s <= 5; s++) {
+            const px = bSpawn.x + (tx - bSpawn.x) * (s / 6);
+            const pz = bSpawn.z + (tz - bSpawn.z) * (s / 6);
+            if (!isLandPoint(px, pz, this.mapId)) { pathOk = false; break; }
+          }
+          if (pathOk) return { x: tx, z: tz };
+        }
+        return nearestLandPoint(bSpawn.x, bSpawn.z, this.mapId);
+      })();
+      bot.landX = landTarget.x; // ponto de pouso
+      bot.landZ = landTarget.z;
       bot.appearance.suitColor = pick(BOT_SUIT_COLORS);
       bot.appearance.helmetColor = pick(BOT_SUIT_COLORS);
       // Bots já entram com colete/capacete fixo (simples, sem loot para bot).
@@ -407,23 +516,20 @@ class Match {
     }, TICK_MS);
   }
 
-  get players() { return [...this.humans.map((h) => h.player), ...this.bots]; }
+  get players() { return [this.player, ...this.bots]; }
   // Altura do chão com cache por tick (mesma coordenada exata pedida várias
   // vezes no mesmo tick: movimento do bot + snapshot). Resultado idêntico.
-  // Água: tiro falha (ninguém atira nadando/na água, jogador ou bot).
-  inWater(x, z) { return WATER_LEVEL - this.gh(x, z) > 0.65; }
-
   gh(x, z) {
     const k = x + '|' + z;
     let v = this._ghCache.get(k);
-    if (v === undefined) { v = groundHeightAt(x, z); this._ghCache.set(k, v); }
+    if (v === undefined) { v = groundHeightAt(x, z, this.mapId); this._ghCache.set(k, v); }
     return v;
   }
   // Linha de visão com cache por tick (mesmo par bot->alvo testado várias vezes).
   losCached(ax, az, bx, bz) {
     const k = ax + '|' + az + '|' + bx + '|' + bz;
     let v = this._losCache.get(k);
-    if (v === undefined) { v = losClear(ax, az, bx, bz); this._losCache.set(k, v); }
+    if (v === undefined) { v = losClear(ax, az, bx, bz, getMapHouses(this.mapId)); this._losCache.set(k, v); }
     return v;
   }
   // Gelo do bot: ao levar dano, levanta uma barricada de gelo entre ele e
@@ -445,8 +551,8 @@ class Match {
       if (idx >= 0) this.barricades.splice(idx, 1); else return false;
     }
     const ang = Math.atan2(fromZ - bot.z, fromX - bot.x);
-    const bx = clamp(bot.x + Math.cos(ang) * 2.2, -204, 204);
-    const bz = clamp(bot.z + Math.sin(ang) * 2.2, -204, 204);
+    const bx = clamp(bot.x + Math.cos(ang) * 2.2, -236, 236);
+    const bz = clamp(bot.z + Math.sin(ang) * 2.2, -236, 236);
     this.barricades.push({
       id: nextId('bar'), ownerId: bot.id,
       x: bx, y: this.gh(bx, bz), z: bz,
@@ -538,10 +644,8 @@ class Match {
     const snap = this.snapshot();
     const payload = JSON.stringify({ type: 'snapshot', snapshot: snap });
     this._lastSnapBytes = payload.length;
-    for (const h of this.humans) {
-      if (h.ws.readyState === 1) {
-        try { h.ws.send(payload); } catch { /* socket fechado */ }
-      }
+    if (this.ws.readyState === 1) {
+      try { this.ws.send(payload); } catch { /* socket fechado */ }
     }
     this.shots = []; // tracers só no tick em que o tiro aconteceu
     this.explosions = [];
@@ -559,18 +663,6 @@ class Match {
     if (p.isBot && killerName && killerName !== 'Zona') {
       // Levou dano de jogador/bot: levanta o gelo (com cooldown e limite).
       this.deployBotIce(p, fromX, fromZ);
-    }
-    if (p.hp <= 0 && !p.isBot && (p.revivesLeft || 0) > 0 && (p.botKills || 0) >= 1) {
-      // Segunda chance: some por 3 s e volta na mesma partida, em outro ponto
-      // da ilha, com vida cheia. Sem vida extra restante, a próxima morte é final.
-      p.revivesLeft -= 1;
-      p.hp = 0; p.alive = false; p.inVehicleId = null;
-      p.reviveAt = Date.now() + 3000;
-      this.killFeed.push({
-        id: nextId('kf'), killer: killerName || 'Zona', victim: p.name,
-        weapon: 'Segunda chance', timestamp: Date.now(),
-      });
-      return;
     }
     if (p.hp <= 0) {
       p.hp = 0; p.alive = false; p.inVehicleId = null;
@@ -595,8 +687,7 @@ class Match {
   }
 
   onTick() {
-    for (const h of [...this.humans]) if (h.ws.readyState !== 1) this.removeHuman(h.ws);
-    if (!this.humans.length) return;
+    if (this.ws.readyState !== 1) { this.destroy(); return; }
     this.tick++;
     this._losCache.clear();
     this._ghCache.clear();
@@ -605,65 +696,49 @@ class Match {
     const elapsed = (now - this.startedAt) / 1000;
     const me = this.player;
 
-    // --- AVIÃO da queda inicial: voa ~14 s cruzando o mapa. Quem ainda
-    // está dentro acompanha o avião (x/z/y do avião); no fim da rota quem
-    // não pulou é jogado para fora automaticamente (queda livre).
+    // --- AVIÃO da queda inicial: só VISUAL, voa ~14 s cruzando o mapa
+    // (snapshot.helicopter kind 'plane'). Ninguém vai dentro dele: jogador
+    // e bots já começam em queda livre no céu (dropPhase 'skydive').
     if (this.helicopter && this.helicopter.kind === 'plane') {
       const t = clamp((now - this.startedAt) / PLANE_DURATION_MS, 0, 1);
       const px = this.plane.startX + (this.plane.endX - this.plane.startX) * t;
       const pz = this.plane.startZ + (this.plane.endZ - this.plane.startZ) * t;
       this.helicopter.x = px; this.helicopter.z = pz;
-      for (const p of this.players) {
-        if (!p.alive || p.dropPhase !== 'plane') continue;
-        p.x = px + (p.planeOffX || 0); p.z = pz + (p.planeOffZ || 0);
-        p.y = PLANE_ALTITUDE; p.yaw = this.plane.yaw;
-      }
       if (t >= 1) {
-        for (const p of this.players) {
-          if (p.alive && p.dropPhase === 'plane') p.dropPhase = 'skydive';
-        }
         this.helicopter = null;
       }
     }
 
-    // --- Segunda chance: volta o jogador humano que tem vida extra e já passou o tempo.
-    for (const p of this.players) {
-      if (p.isBot || p.alive || !p.reviveAt || now < p.reviveAt) continue;
-      p.reviveAt = 0;
-      let x = 0, z = 0;
-      for (let tries = 0; tries < 12; tries++) {
-        const a = Math.random() * Math.PI * 2, r = rand(20, 150);
-        x = Math.cos(a) * r; z = Math.sin(a) * r;
-        if (WATER_LEVEL - this.gh(x, z) <= 0.65) break;
-      }
-      p.x = x; p.z = z; p.y = this.gh(x, z);
-      p.hp = p.maxHp || 100; p.armor = 0; p.alive = true; p.dropPhase = 'landed';
-      p.inVehicleId = null;
-    }
-
-    // --- Queda dos bots: pulam do avião em horas diferentes, caem em
-    // queda livre em direção ao ponto de pouso e abrem o paraquedas a 28 m
-    // do chão (igual ao jogador: paraquedas automático aos 28 m).
+    // --- Queda dos bots: já começam em queda livre no céu, caem em
+    // direção ao ponto de pouso e abrem o paraquedas a 20 m do chão
+    // (igual ao jogador: paraquedas automático aos 20 m, estilo
+    // Blood Strike; queda -16.5 m/s e paraquedas -8.5 m/s para a descida
+    // levar segundos, não um minuto).
     for (const bot of this.bots) {
       if (!bot.alive || bot.dropPhase === 'landed') continue;
-      if (bot.dropPhase === 'plane') {
-        if (now < bot.jumpAt) continue;
-        bot.dropPhase = 'skydive';
-        bot.landX = clamp(bot.x + rand(-60, 60), -170, 170);
-        bot.landZ = clamp(bot.z + rand(-60, 60), -170, 170);
-      }
       const ground = this.gh(bot.x, bot.z);
+      // Desvio para a terra (2026-12-10, queda na água): se o bot estiver
+      // sobre a água (o caminho reto spawn -> alvo pode cruzar uma baía),
+      // o alvo dele MUDA para a terra mais próxima — e fica mudado (sem
+      // voltar ao alvo antigo, senão ele oscila na beira da praia e pousa
+      // na água). Assim o pouso é sempre em terra.
+      let landX = bot.landX, landZ = bot.landZ;
+      if (!isLandPoint(bot.x, bot.z, this.mapId)) {
+        const nl = nearestLandPoint(bot.x, bot.z, this.mapId);
+        bot.landX = nl.x; bot.landZ = nl.z;
+        landX = nl.x; landZ = nl.z;
+      }
       if (bot.dropPhase === 'skydive') {
-        const dx = bot.landX - bot.x, dz = bot.landZ - bot.z;
+        const dx = landX - bot.x, dz = landZ - bot.z;
         const d = Math.hypot(dx, dz);
         if (d > 2) { bot.x += (dx / d) * 12 * dt; bot.z += (dz / d) * 12 * dt; }
-        bot.y += -12.8 * dt;
-        if (bot.y - ground <= 28) bot.dropPhase = 'parachute';
+        bot.y += -16.5 * dt;
+        if (bot.y - ground <= 20) bot.dropPhase = 'parachute';
       } else if (bot.dropPhase === 'parachute') {
-        const dx = bot.landX - bot.x, dz = bot.landZ - bot.z;
+        const dx = landX - bot.x, dz = landZ - bot.z;
         const d = Math.hypot(dx, dz);
         if (d > 2) { bot.x += (dx / d) * 10 * dt; bot.z += (dz / d) * 10 * dt; }
-        bot.y += -6.1 * dt;
+        bot.y += -8.5 * dt;
         if (bot.y <= ground) {
           bot.y = ground; bot.dropPhase = 'landed';
           bot.state = 'patrol'; bot.retargetAt = now;
@@ -677,8 +752,15 @@ class Match {
     // paraquedas e fica no chão até alguém abrir). A caixa cai perto do
     // jogador para a briga acontecer, e o aviso vai no feed de chamadas.
     if (this.phase === 'active' && this.airdropsSpawned < AIRDROP_TIMES_S.length && elapsed >= AIRDROP_TIMES_S[this.airdropsSpawned] && !this.supplyFlight) {
-      const targetX = clamp(me.x + rand(-70, 70), -170, 170);
-      const targetZ = clamp(me.z + rand(-70, 70), -170, 170);
+      // Airdrop também cai em terra (2026-12-10, mesmo conserto da queda
+      // na água): sorteia perto do jogador até achar terra; senão, usa
+      // a terra mais próxima do jogador.
+      let targetX = clamp(me.x + rand(-70, 70), -170, 170);
+      let targetZ = clamp(me.z + rand(-70, 70), -170, 170);
+      if (!isLandPoint(targetX, targetZ, this.mapId)) {
+        const nl = nearestLandPoint(me.x, me.z, this.mapId);
+        targetX = nl.x; targetZ = nl.z;
+      }
       const ang = Math.random() * Math.PI * 2;
       const dx = Math.cos(ang), dz = Math.sin(ang);
       this.supplyFlight = {
@@ -935,7 +1017,7 @@ class Match {
           bot.retargetAt = now + rand(4000, 9000);
           if (Math.random() < 0.4) {
             // vai até um ponto de loot / casa e "looteia" agachado por 2,5 s
-            const spot = pick(LOOT_DEFS);
+            const spot = pick(this.loot);
             bot.tx = clamp(spot.x, -170, 170);
             bot.tz = clamp(spot.z, -170, 170);
             bot.lootPauseUntil = now + 2500;
@@ -963,7 +1045,7 @@ class Match {
       if (target && distToTarget < 55) bot.yaw = Math.atan2(-(target.x - bot.x), -(target.z - bot.z));
 
       // Tiro em rajadas no alvo atual (jogador ou outro bot).
-      if (bot.state === 'combat' && target && target.alive && losT && !this.inWater(bot.x, bot.z)) {
+      if (bot.state === 'combat' && target && target.alive && losT) {
         if (bot.burstLeft > 0 && now >= bot.burstShotAt) {
           bot.burstLeft -= 1;
           bot.burstShotAt = now + 130;
@@ -1006,7 +1088,7 @@ class Match {
             if (target.isBot) { target.lastAttackerId = bot.id; target.lastAttackerAt = now; }
             this.damagePlayer(target, dmg, bot.x, bot.z, bot.name);
             if (isPlayerTarget) {
-              this.sendTo(target, { type: 'damaged', amount: dmg, fromX: bot.x, fromZ: bot.z });
+              this.send({ type: 'damaged', amount: dmg, fromX: bot.x, fromZ: bot.z });
             } else if (!target.alive) {
               bot.kills += 1; bot.streak += 1;
             }
@@ -1107,69 +1189,7 @@ class Match {
     this.broadcastSnapshot();
   }
 
-  destroy() { clearInterval(this.timer); openRooms.delete(this); }
-
-  // --- salas compartilhadas
-  spawnHuman(ws, join) {
-    const id = join.uid || nextId('player');
-    const name = (join.name || 'Operador_BR').slice(0, 24);
-    const p = makePlayer(id, name, false, this.plane.startX, this.plane.startZ, join.appearance);
-    p.teamId = this.teamMode === 'solo' ? (join.teamId || null) : 'T0';
-    p.dropPhase = 'skydive';
-    p.revivesLeft = 1; // uma segunda chance no começo
-    p.y = PLANE_ALTITUDE;
-    p.landX = clamp(p.x + rand(-60, 60), -170, 170);
-    p.landZ = clamp(p.z + rand(-60, 60), -170, 170);
-    this.humans.push({ player: p, ws });
-    return p;
-  }
-
-  canTakeHuman() {
-    return this.bots.length > 0 && (this.teamMode === 'solo' || this.bots.some((b) => b.teamId === 'T0'));
-  }
-
-  joinHuman(ws, join) {
-    const p = this.spawnHuman(ws, join);
-    this.removeOneBot(this.teamMode === 'solo' ? null : 'T0'); // a vaga do bot vai para o jogador real
-    return p;
-  }
-
-  removeOneBot(teamId) {
-    let idx = teamId ? this.bots.findIndex((b) => b.teamId === teamId) : -1;
-    if (idx < 0) idx = this.bots.length - 1;
-    if (idx < 0) return;
-    const [bot] = this.bots.splice(idx, 1);
-    this.attackerIds.delete(bot.id);
-    for (const b of this.bots) {
-      if (b.targetId === bot.id) { b.targetId = null; b.nextTargetAt = 0; }
-    }
-  }
-
-  removeHuman(ws) {
-    const idx = this.humans.findIndex((h) => h.ws === ws);
-    if (idx < 0) return;
-    const [h] = this.humans.splice(idx, 1);
-    h.player.alive = false;
-    if (!this.humans.length) { this.destroy(); return; }
-    if (this.player === h.player) this.player = this.humans[0].player;
-    this.ws = this.humans[0].ws;
-  }
-
-  sendTo(player, msg) {
-    const h = this.humans.find((x) => x.player === player);
-    if (h && h.ws.readyState === 1) {
-      try { h.ws.send(JSON.stringify(msg)); } catch { /* socket fechado */ }
-    }
-  }
-
-  // Mensagem vinda de um socket: troca o jogador/socket de referência e processa.
-  handleFrom(ws, msg) {
-    const h = this.humans.find((x) => x.ws === ws);
-    if (!h) return;
-    const prevP = this.player, prevWs = this.ws;
-    this.player = h.player; this.ws = h.ws;
-    try { this.handle(msg); } finally { this.player = prevP; this.ws = prevWs; }
-  }
+  destroy() { clearInterval(this.timer); }
 
   // --- mensagens do cliente da partida
   handle(msg) {
@@ -1178,14 +1198,11 @@ class Match {
       switch (msg.type) {
         case 'state': {
           if (!me.alive || this.phase !== 'active') break;
-          // Dentro do avião a posição é do avião (servidor manda); o cliente
-          // só pode mudar o dropPhase (pular) — posição enviada pelo cliente
-          // no avião é ignorada para não teleportar o jogador.
-          if (me.dropPhase !== 'plane') {
-            if (typeof msg.x === 'number') me.x = clamp(msg.x, -204, 204);
-            if (typeof msg.z === 'number') me.z = clamp(msg.z, -204, 204);
-            if (typeof msg.y === 'number') me.y = msg.y;
-          }
+          // A posição vem do cliente (queda livre e chão); sem fase de
+          // avião, não há posição do servidor para impor.
+          if (typeof msg.x === 'number') me.x = clamp(msg.x, -236, 236);
+          if (typeof msg.z === 'number') me.z = clamp(msg.z, -236, 236);
+          if (typeof msg.y === 'number') me.y = msg.y;
           if (typeof msg.yaw === 'number') me.yaw = msg.yaw;
           if (typeof msg.pitch === 'number') me.pitch = msg.pitch;
           if (typeof msg.vx === 'number') me.vx = msg.vx;
@@ -1193,14 +1210,12 @@ class Match {
           me.crouching = Boolean(msg.crouching);
           me.sliding = Boolean(msg.sliding);
           me.sprinting = Boolean(msg.sprinting);
-          if (typeof msg.activeSlot === 'number') me.activeSlot = clamp(msg.activeSlot, 0, 1);
-          // dropPhase só anda para frente (plane → skydive → parachute →
-          // landed). Sem isso, o state de 50 ms do cliente dentro do avião
-          // (dropPhase 'plane') desfazia o pulo manual e o pulo automático
-          // do servidor e o jogador ficava preso no avião para sempre
-          // (bug reproduzido em teste WS em 2026-12-09).
-          if (msg.dropPhase) {
-            const order = { plane: 0, skydive: 1, parachute: 2, landed: 3 };
+          if (typeof msg.activeSlot === 'number' && Date.now() > (me.slotLockedUntil || 0)) me.activeSlot = clamp(msg.activeSlot, 0, 1);
+          // dropPhase só anda para frente (skydive → parachute → landed).
+          // 'plane' não existe mais: cliente velho mandando 'plane' é
+          // ignorado, nunca volta o jogador para dentro do avião.
+          if (msg.dropPhase && msg.dropPhase !== 'plane') {
+            const order = { skydive: 0, parachute: 1, landed: 2 };
             const cur = order[me.dropPhase] ?? 0;
             const nxt = order[msg.dropPhase];
             if (nxt !== undefined && nxt >= cur) me.dropPhase = msg.dropPhase;
@@ -1210,19 +1225,8 @@ class Match {
           if (veh && me.inVehicleId === veh.id) { veh.x = me.x; veh.z = me.z; veh.y = this.gh(me.x, me.z); }
           break;
         }
-        case 'jump_from_plane': {
-          // Pular do avião: vira queda livre na posição atual do avião.
-          if (!me.alive || this.phase !== 'active' || me.dropPhase !== 'plane') break;
-          me.dropPhase = 'skydive';
-          if (this.helicopter && this.helicopter.kind === 'plane') {
-            me.x = this.helicopter.x; me.z = this.helicopter.z;
-          }
-          me.y = PLANE_ALTITUDE;
-          break;
-        }
         case 'shoot': {
           if (!me.alive || this.phase !== 'active' || me.dropPhase !== 'landed') break; // sem atirar no avião/queda
-          if (this.inWater(me.x, me.z)) break; // na água a arma falha
           this.lastPlayerShotAt = Date.now(); // bots próximos 'ouvem' o tiro
           const slot = me.weapons[me.activeSlot];
           if (!slot) break;
@@ -1293,7 +1297,6 @@ class Match {
                 if (b.targetId === best.id) { b.targetId = null; b.nextTargetAt = 0; }
               }
               me.kills += 1; me.streak += 1;
-              if (best.isBot && !me.isBot) me.botKills = (me.botKills || 0) + 1; // abate de bot libera a segunda chance
               // bots próximos são alertados e vêm para cima do jogador
               for (const other of this.bots) {
                 if (other.alive && other.id !== best.id && this.isEnemyOf(other, me) &&
@@ -1330,7 +1333,7 @@ class Match {
           slot.ammo += take; slot.reserve -= take;
           break;
         }
-        case 'switch_slot': if (typeof msg.slot === 'number') me.activeSlot = clamp(msg.slot, 0, 1); break;
+        case 'switch_slot': if (typeof msg.slot === 'number') { me.slotLockedUntil = 0; me.activeSlot = clamp(msg.slot, 0, 1); } break;
         case 'swap_slots': me.weapons.reverse(); break;
         case 'use_medkit':
           if (me.medkits > 0 && me.hp < me.maxHp && me.alive) { me.medkits -= 1; me.hp = Math.min(me.maxHp, me.hp + 50); }
@@ -1350,7 +1353,18 @@ class Match {
           this.lootDirty = true; // loot mudou: vai no próximo snapshot
           if (item.kind === 'weapon' && item.weaponId) {
             const spec = WEAPONS[item.weaponId];
-            me.weapons[me.activeSlot] = { weaponId: item.weaponId, ammo: spec.magSize, reserve: 60 };
+            // Estilo Free Fire: se o slot ativo está ocupado e o outro
+            // está vazio, a arma nova vai para o slot vazio e vira a ativa.
+            const otherSlot = 1 - me.activeSlot;
+            if (me.weapons[me.activeSlot] && !me.weapons[otherSlot]) {
+              me.weapons[otherSlot] = { weaponId: item.weaponId, ammo: spec.magSize, reserve: 60 };
+              me.activeSlot = otherSlot;
+              // Trava o slot por 500 ms: o 'state' do cliente (20 Hz) traz
+              // o slot antigo e desfaria a troca antes do cliente adotá-la.
+              me.slotLockedUntil = Date.now() + 500;
+            } else {
+              me.weapons[me.activeSlot] = { weaponId: item.weaponId, ammo: spec.magSize, reserve: 60 };
+            }
           } else if (item.kind === 'vest') me.vestLevel = Math.max(me.vestLevel || 0, item.level || 1);
           else if (item.kind === 'helmet') me.helmetLevel = Math.max(me.helmetLevel || 0, item.level || 1);
           else if (item.kind === 'medkit') me.medkits = Math.min(5, me.medkits + 1);
@@ -1360,6 +1374,7 @@ class Match {
           else if (item.kind === 'frag') me.fragGrenades = Math.min(5, me.fragGrenades + 1);
           else if (item.kind === 'smoke') me.smokeGrenades = Math.min(5, me.smokeGrenades + 1);
           else if (item.kind === 'uav') me.uavCharges = Math.min(3, me.uavCharges + 1);
+          else if (item.kind === 'scope' && item.scopeId) me.appearance.scopeId = item.scopeId; // equipa a mira
           break;
         }
         case 'loot_airdrop': {
@@ -1369,6 +1384,7 @@ class Match {
             a.opened = true;
             this.send({ type: 'airdrop_reward', crystalsEarned: 10, weaponName: 'AWM .338 Magnum' });
             me.weapons[me.activeSlot] = { weaponId: 'awm', ammo: 5, reserve: 15 };
+            me.appearance.scopeId = 'scope_awm'; // Mira AWM 8x do airdrop
             me.vestLevel = Math.max(me.vestLevel || 0, 3); // colete Nv.3 do airdrop
             me.helmetLevel = Math.max(me.helmetLevel || 0, 2); // capacete Nv.2
             me.armorPlates = Math.min(5, me.armorPlates + 2);
@@ -1380,7 +1396,7 @@ class Match {
           if (!me.alive) break;
           if (me.inVehicleId) {
             const v = this.vehicles.find((x) => x.id === me.inVehicleId);
-            if (v) { v.driverId = null; v.speed = 0; me.x = clamp(v.x + 3, -204, 204); me.z = v.z; me.y = this.gh(me.x, me.z); }
+            if (v) { v.driverId = null; v.speed = 0; me.x = clamp(v.x + 3, -236, 236); me.z = v.z; me.y = this.gh(me.x, me.z); }
             me.inVehicleId = null;
           } else {
             const v = msg.vehicleId
@@ -1399,8 +1415,8 @@ class Match {
           v.yaw += (msg.steer || 0) * 1.2 * dt * (msg.throttle >= 0 ? 1 : -1);
           const speed = clamp((msg.throttle || 0) * VEHICLE_MAX_SPEED[v.type], -4, VEHICLE_MAX_SPEED[v.type]);
           v.speed = msg.brake ? 0 : speed;
-          v.x = clamp(v.x - Math.sin(v.yaw) * v.speed * dt, -204, 204);
-          v.z = clamp(v.z - Math.cos(v.yaw) * v.speed * dt, -204, 204);
+          v.x = clamp(v.x - Math.sin(v.yaw) * v.speed * dt, -236, 236);
+          v.z = clamp(v.z - Math.cos(v.yaw) * v.speed * dt, -236, 236);
           v.y = this.gh(v.x, v.z);
           me.x = v.x; me.z = v.z; me.y = v.y;
           break;
@@ -1445,13 +1461,12 @@ class Match {
           break;
         case 'respawn_match': {
           // Jogar de novo: nova partida do zero, na mesma conexão.
-          const sock = this.ws;
-          const fresh = new Match(sock, {
+          const fresh = new Match(this.ws, {
             name: me.name, roomId: this.roomId, mapId: this.mapId,
             uid: me.id, teamId: me.teamId, teamMode: this.teamMode, appearance: me.appearance,
           });
-          this.removeHuman(sock);
-          sock.__match = fresh;
+          this.destroy();
+          this.ws.__match = fresh;
           fresh.send({ type: 'welcome', playerId: fresh.playerId, roomId: fresh.roomId, mapId: fresh.mapId, snapshot: fresh.snapshot(), peerIds: [] });
           break;
         }
@@ -1584,18 +1599,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-function findOpenRoom(join) {
-  const mode = ['solo', 'duo', 'trio', 'squad'].includes(join.teamMode) ? join.teamMode : 'solo';
-  const mapId = join.mapId === 'canyon_rubro' ? 'canyon_rubro' : 'ilha_aurora';
-  for (const r of openRooms) {
-    if (r.phase !== 'active' || r.teamMode !== mode || r.mapId !== mapId) continue;
-    if (Date.now() - r.startedAt > ROOM_JOIN_WINDOW_MS) continue;
-    if (r.humans.length >= MAX_HUMANS_PER_ROOM || !r.canTakeHuman()) continue;
-    return r;
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------- WebSocket (/ws)
 const wss = new WebSocketServer({ server, path: '/ws' });
 wss.on('connection', (ws) => {
@@ -1606,14 +1609,7 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg.type !== 'string') return;
     try {
       if (msg.type === 'join') {
-        if (ws.__match) ws.__match.removeHuman(ws);
-        const room = findOpenRoom(msg);
-        if (room) {
-          const p = room.joinHuman(ws, msg);
-          ws.__match = room;
-          room.sendTo(p, { type: 'welcome', playerId: p.id, roomId: room.roomId, mapId: room.mapId, snapshot: room.snapshot(), peerIds: [] });
-          return;
-        }
+        if (ws.__match) ws.__match.destroy();
         const match = new Match(ws, msg);
         ws.__match = match;
         match.send({ type: 'welcome', playerId: match.playerId, roomId: match.roomId, mapId: match.mapId, snapshot: match.snapshot(), peerIds: [] });
@@ -1622,7 +1618,7 @@ wss.on('connection', (ws) => {
       if (ws.__match) {
         // Mensagens de partida; mensagens de lobby numa conexão de
         // partida são ignoradas (a conexão do lobby é outra).
-        ws.__match.handleFrom(ws, msg);
+        ws.__match.handle(msg);
         return;
       }
       handleLobbyMessage(ws, msg);
@@ -1631,7 +1627,7 @@ wss.on('connection', (ws) => {
     }
   });
   ws.on('close', () => {
-    if (ws.__match) { ws.__match.removeHuman(ws); ws.__match = null; }
+    if (ws.__match) { ws.__match.destroy(); ws.__match = null; }
     if (ws.__uid && lobbyPlayers.has(ws.__uid)) {
       lobbyPlayers.delete(ws.__uid);
       lobbySockets.delete(ws);

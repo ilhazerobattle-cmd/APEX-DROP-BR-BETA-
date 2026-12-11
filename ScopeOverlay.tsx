@@ -271,6 +271,69 @@ export function ScopeGraphic({
     );
   }
 
+  // Miras 1x/3x/5x/6x/AWM (loot no chão, 2026-12-09): luneta genérica com o
+  // retículo na cor da mira e o zoom dela. Reaproveita o estilo Mil-Dot da 4x.
+  if (
+    scopeId === 'scope_1x' ||
+    scopeId === 'scope_3x' ||
+    scopeId === 'scope_5x' ||
+    scopeId === 'scope_6x' ||
+    scopeId === 'scope_awm'
+  ) {
+    const spec = SCOPES[scopeId];
+    const accent = spec.accentHex;
+    const ret = targetLocked ? '#fb7185' : accent;
+    const ticks = [-72, -54, -36, -18, 18, 36, 54, 72];
+    return (
+      <svg viewBox="0 0 400 400" className={sizeClass} fill="none">
+        <defs>
+          <radialGradient id="sGenLens" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="rgba(255,255,255,0)" />
+            <stop offset="82%" stopColor="rgba(15,23,42,0.12)" />
+            <stop offset="100%" stopColor="rgba(2,6,23,0.52)" />
+          </radialGradient>
+        </defs>
+
+        {/* Tubo da luneta */}
+        <circle cx="200" cy="200" r="138" fill="url(#sGenLens)" stroke="#11151b" strokeWidth="24" />
+        <circle cx="200" cy="200" r="127" stroke="#334155" strokeWidth="2.5" />
+        <circle cx="200" cy="200" r="150" stroke="#272e3a" strokeWidth="2" />
+
+        {/* Torre de ajuste em cima */}
+        <rect x="178" y="18" width="44" height="26" rx="5" fill="#181c23" stroke="#334155" strokeWidth="2.5" />
+        <path d="M186 20 V42 M194 20 V42 M202 20 V42 M210 20 V42 M218 20 V42" stroke="#475569" strokeWidth="2" />
+
+        {/* Retículo em cruz com a cor da mira */}
+        <line x1="200" y1="66" x2="200" y2="334" stroke={ret} strokeOpacity="0.8" strokeWidth="1.8" />
+        <line x1="66" y1="200" x2="334" y2="200" stroke={ret} strokeOpacity="0.8" strokeWidth="1.8" />
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={200 + t} y1="196" x2={200 + t} y2="204" stroke={ret} strokeWidth="1.5" />
+            <line x1="196" y1={200 + t} x2="204" y2={200 + t} stroke={ret} strokeWidth="1.5" />
+          </g>
+        ))}
+
+        {/* Ponto central iluminado */}
+        <circle cx="200" cy="200" r="2.6" fill={headshotLocked ? '#fbbf24' : accent} />
+        <circle cx="200" cy="200" r="1.2" fill="#ffffff" />
+
+        <text
+          x="200"
+          y="334"
+          textAnchor="middle"
+          fill={headshotLocked ? '#fde047' : '#e2e8f0'}
+          fontSize="11"
+          fontWeight="800"
+          fontFamily="monospace"
+        >
+          {targetDistance !== null
+            ? `${headshotLocked ? 'HEADSHOT · ' : ''}${targetDistance}m · ${spec.zoomLabel}`
+            : `${spec.zoomLabel} ${spec.shortLabel.toUpperCase()}`}
+        </text>
+      </svg>
+    );
+  }
+
   // scope_thermal: Mira 6x Térmica Ruptura (Extra detailed angular digital optic)
   const retColor = targetLocked ? '#fb7185' : '#38bdf8';
   return (
@@ -388,7 +451,10 @@ export function ScopeOverlay({ hud }: ScopeOverlayProps) {
           headshotLocked={Boolean(hud.scopeTarget?.headshot)}
           targetDistance={hud.scopeTarget?.distance ?? null}
           sizeClass={
-            hud.activeScope === 'scope_4x' || hud.activeScope === 'scope_thermal'
+            hud.activeScope === 'scope_4x' ||
+            hud.activeScope === 'scope_thermal' ||
+            hud.activeScope === 'scope_6x' ||
+            hud.activeScope === 'scope_awm'
               ? 'w-[min(86vw,480px)] h-[min(86vw,480px)]'
               : 'w-[min(78vw,400px)] h-[min(78vw,400px)]'
           }

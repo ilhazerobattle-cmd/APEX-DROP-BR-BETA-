@@ -617,10 +617,10 @@ interface StylizedKillFeedProps {
 
 export function StylizedKillFeed({ entries, localPlayerName }: StylizedKillFeedProps) {
   if (entries.length === 0) return null;
-  const visible = entries.slice(0, 4);
+  const visible = entries.slice(0, 3);
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-col items-end gap-1.5">
       {visible.map((kf) => {
         const isLocalKiller =
           Boolean(localPlayerName) && kf.killer.toLowerCase() === localPlayerName.toLowerCase();

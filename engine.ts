@@ -33,10 +33,17 @@ import {
 } from './protocol.ts';
 import type { RankedMatchResult } from './ranked.ts';
 import {
+  PERF_TIERS,
+  lowerPerfTier,
+  perfTierForQuality,
+  type PerfTier,
+} from './perfTiers.ts';
+import {
   WATER_LEVEL,
   getMapJumpPads,
   getMapWorld,
   groundHeightAt,
+  isLandPoint,
   isPointUnderHouseRoof,
   rayHouseStructureIntersect,
   resolveCircleBarricades,
@@ -61,15 +68,19 @@ import {
   disposeCharacterRig,
   disposeObject3D,
   disposeVehicleRig,
+  isCharacterGlbFailed,
+  isCharacterGlbReady,
   isRogueGlbFailed,
   isRogueGlbReady,
+  loadCharacterGlb,
+  loadHumanAnims,
+  isHumanAnimsReady,
   loadRogueGlb,
-  loadKenneyCharacters,
   isAirplaneGlbReady,
   loadAirplaneGlb,
-  loadRifleGlb,
-  refreshCharacterWeapon,
   loadVehicleGlbs,
+  loadWeaponGlbs,
+  refreshCharacterWeapon,
   swapCharacterWeapon,
   updateCharacterNameplate,
   updateGlbCharacterPose,
@@ -131,9 +142,6 @@ function createCompatibleSky(): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMat
   return new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), material);
 }
 
-// Árvores fixas: sem balanço de vento e sem reação quando personagem/NPC/carro passa.
-const STATIC_TREES = true;
-
 export type AtmospherePresetId = 'midday' | 'morning' | 'golden' | 'vivid';
 
 export interface AtmospherePresetSpec {
@@ -180,10 +188,10 @@ export const ATMOSPHERE_PRESETS: Record<AtmospherePresetId, AtmospherePresetSpec
     rimColor: 0xbae6fd,
     rimIntensity: 0.95,
     fogColor: 0xd4e8f7,
-    fogDensity: 0.00098,
+    fogDensity: 0.00085,
     cloudColor: 0xffffff,
     cloudOpacity: 0.42,
-    exposure: 1.0,
+    exposure: 1.04,
     swatch: '#38bdf8',
   },
   morning: {
@@ -244,18 +252,18 @@ export const ATMOSPHERE_PRESETS: Record<AtmospherePresetId, AtmospherePresetSpec
     mieCoefficient: 0.0028,
     mieDirectionalG: 0.78,
     sunColor: 0xfff8eb,
-    sunIntensity: 3.0,
+    sunIntensity: 3.15,
     hemiSky: 0xcce9ff,
     hemiGround: 0x84907a,
-    hemiIntensity: 1.24,
+    hemiIntensity: 1.3,
     ambientIntensity: 0.64,
     rimColor: 0x93d5ff,
     rimIntensity: 1.08,
     fogColor: 0xcde4f7,
     fogDensity: 0.00078,
     cloudColor: 0xffffff,
-    cloudOpacity: 0.34,
-    exposure: 0.98,
+    cloudOpacity: 0.42,
+    exposure: 1.03,
     swatch: '#0ea5e9',
   },
 };
@@ -271,7 +279,9 @@ export function loadSavedAtmospherePreset(): AtmospherePresetId {
   } catch {
     // ignore storage errors
   }
-  return 'midday';
+  // Padrão 'vivid' (Vibrante, estilo Free Fire): o 'midday' antigo era o
+  // visual apagado/"chato" que o Gilberto reclamou.
+  return 'vivid';
 }
 
 export function saveAtmospherePreset(id: AtmospherePresetId): void {
@@ -481,6 +491,9 @@ interface PhysicsProp {
   vTiltZ: number;
   radius: number;
   halfH: number;
+  /** Escondido pelo culling de props do nível de desempenho (só o desenho
+   *  some — a física e o colisor continuam ativos). */
+  culled: boolean;
 }
 
 interface ParticleItem {
@@ -503,6 +516,10 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _camDesired = new THREE.Vector3();
+// Otimização (2026-12-09): estes dois eram `new THREE.Vector3` a cada
+// tiro/acerto (alocação + GC no meio do tiroteio). Agora reutilizados.
+const _UP = new THREE.Vector3(0, 1, 0);
+const _hitProj = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 const _fogTargetColor = new THREE.Color();
@@ -536,6 +553,23 @@ export class BattleRoyaleEngine {
   private autoOptimize = true;
   private dynamicScale = 1.0;
   private particleScale = 1.0;
+  // Níveis de Desempenho (perfTiers.ts, tabela PERF_TIERS — fonte única):
+  // o nível deriva da qualidade e alimenta sombras, culling e névoa.
+  private perfTier: PerfTier = 'medio';
+  private propCullDistance = Infinity;
+  private lootCullDistance = Infinity;
+  // Geração da construção do mundo (rebuildMapWorld em pedaços): cada
+  // rebuild novo invalida os passos do anterior que ainda não rodaram.
+  private mapWorldGen = 0;
+  private shadowUpdateMs = 130;
+  private fogDensityMul = 1.0;
+  // Auto-degrade de nível: janelas seguidas de FPS baixo com o
+  // dynamicScale já no piso. Só desce até degradeFloorTier (um nível
+  // abaixo do nível inicial) — nunca desce sozinho até o Leve.
+  private lowFpsWindows = 0;
+  private degradeFloorTier: PerfTier = 'leve';
+  private lastCullAt = 0;
+  private onPerfTierAutoChange?: (tier: PerfTier) => void;
   private lastRenderAt = 0;
   private optCheckAccum = 0;
   private optCheckFrames = 0;
@@ -784,7 +818,13 @@ export class BattleRoyaleEngine {
     onRewardEarned?: (reward: { coins: number; crystals: number; kills: number; wins: number }) => void,
     onBanned?: (reason: string) => void,
     onMissionEvent?: (event: MissionGameplayEvent) => void,
-    onRankedResult?: (result: RankedMatchResult) => void
+    onRankedResult?: (result: RankedMatchResult) => void,
+    onPerfTierAutoChange?: (tier: PerfTier) => void,
+    // Otimização (2026-12-09): qualidade inicial (nível de desempenho
+    // resolvido no lobby) — o MSAA é decidido AQUI, na criação do
+    // renderer, porque o WebGL não deixa trocar antialias depois. O
+    // App passa a qualidade inicial; sem ela, cai no 'medium' de antes.
+    initialQuality?: GraphicsQuality
   ) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
@@ -792,6 +832,8 @@ export class BattleRoyaleEngine {
     this.onBanned = onBanned;
     this.onMissionEvent = onMissionEvent;
     this.onRankedResult = onRankedResult;
+    this.onPerfTierAutoChange = onPerfTierAutoChange;
+    if (initialQuality) this.quality = initialQuality;
 
     this.voiceCall = new VoiceCallManager({
       sendSignal: (targetId, signal) => {
@@ -824,21 +866,27 @@ export class BattleRoyaleEngine {
     })();
 
     // 2. Modern Three.js r160+ PBR Renderer (optimized shadow map updates)
+    // Otimização (2026-12-09): MSAA DESLIGADO no nível Leve (celular
+    // fraco) — o multisampling é um dos custos de fragmento mais caros
+    // no Adreno/Mali fraco e o Leve já roda em resolução baixa. Médio e
+    // Alto mantêm o MSAA (o Moto G9 é Equilibrado e continua com ele).
+    // Trocar de nível no lobby não recria o contexto WebGL, então o AA
+    // segue o nível escolhido na abertura do jogo.
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && this.quality !== 'low',
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Saturação estilo Fortnite (menos saturado): exposição mais baixa e
-    // filtro de saturação no canvas (só com GPU real; no software GL o
-    // filtro custaria FPS e é pulado).
+    // Saturação estilo Free Fire (cores vivas): o filtro fixo saturate(0.86)
+    // do estilo Fortnite deixava o jogo apagado/"chato". A saturação agora é
+    // por qualidade em applyResolutionAndQuality (Realista/Ultra/Alto 1.12,
+    // Médio 1.06, Leve sem filtro para não custar FPS no celular fraco).
     this.renderer.toneMappingExposure = 1.05;
-    if (!this.isSoftwareGl) {
-      this.renderer.domElement.style.filter = 'saturate(0.86)';
-    }
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Sombras mais suaves e bonitas (PCFSoft) com GPU real; no software GL
+    // mantém o PCF simples (mais leve).
+    this.renderer.shadowMap.type = this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.domElement.style.width = '100%';
@@ -955,16 +1003,55 @@ export class BattleRoyaleEngine {
           this.pushHud(true);
         });
     }, 6000);
-    loadKenneyCharacters().then(() => {
+    // Paraquedista (padrão) e Médica de Combate (vinish.dev, CC BY 4.0):
+    // carregam em segundo plano no arranque para o lobby mostrar o
+    // Paraquedista de imediato; 2ª tentativa 6 s depois, igual ao Rogue.
+    loadCharacterGlb('paratrooper').then(() => {
       this.upgradeRigsToGlb();
       this.pushHud(true);
     });
+    loadCharacterGlb('medic').then(() => {
+      this.upgradeRigsToGlb();
+      this.pushHud(true);
+    });
+    loadCharacterGlb('infantry').then(() => {
+      this.upgradeRigsToGlb();
+      this.pushHud(true);
+    });
+    setTimeout(() => {
+      if (!isCharacterGlbReady('paratrooper'))
+        loadCharacterGlb('paratrooper').then(() => {
+          this.upgradeRigsToGlb();
+          this.pushHud(true);
+        });
+      if (!isCharacterGlbReady('medic'))
+        loadCharacterGlb('medic').then(() => {
+          this.upgradeRigsToGlb();
+          this.pushHud(true);
+        });
+      if (!isCharacterGlbReady('infantry'))
+        loadCharacterGlb('infantry').then(() => {
+          this.upgradeRigsToGlb();
+          this.pushHud(true);
+        });
+    }, 6000);
     loadVehicleGlbs().then(() => this.upgradeVehiclesToGlb());
-    // Avião de verdade (airplane.glb, Poly by Google CC BY 3.0): carrega em
+    // Armas de verdade (Quaternius 50-lowpoly-guns, CC0): carregam em
+    // segundo plano e trocam o modelo procedural pelo GLB quando prontas.
+    loadWeaponGlbs().then(() => this.refreshAllWeaponModels());
+    setTimeout(() => {
+      loadWeaponGlbs().then(() => this.refreshAllWeaponModels());
+    }, 6000);
+    // Animações realistas do humano (Mixamo, retarget): carregam em
+    // segundo plano e entram nos rigs humanos quando prontas (o lobby
+    // e a partida usam o humano só se ele for o escolhido no Operador).
+    loadHumanAnims().then(() => this.pushHud(true));
+    setTimeout(() => {
+      if (!isHumanAnimsReady()) loadHumanAnims().then(() => this.pushHud(true));
+    }, 6000);
+    // Avião de verdade (airplane.glb, "Red Passenger Airliner" do mint.gg, CC0): carrega em
     // segundo plano e troca o avião procedural pelo modelo real quando pronto.
     loadAirplaneGlb().then(() => this.upgradeAirplaneToGlb());
-    // Rifle GLB (Robin Lamb): troca a M416 de todos os personagens quando carregar.
-    loadRifleGlb().then(() => { for (const r of this.playerRigs.values()) refreshCharacterWeapon(r); });
     setTimeout(() => {
       if (!isAirplaneGlbReady()) loadAirplaneGlb().then(() => this.upgradeAirplaneToGlb());
     }, 6000);
@@ -1152,7 +1239,21 @@ export class BattleRoyaleEngine {
     }
   }
 
+  // Otimização (2026-12-09 — "não travar em nenhum celular"): a construção
+  // do mundo era TODA síncrona — terreno + 31/25 casas + árvores + props
+  // de uma vez, travando a abertura do jogo e a entrada na partida por
+  // centenas de ms no celular fraco. Agora o chão (terreno + mar) é
+  // construído na hora, e o resto vai em pedaços de 8 casas por frame
+  // (requestAnimationFrame): a tela nunca congela, e o mundo fica pronto
+  // em ~5 quadros — durante o skydive ou no lobby, muito antes do
+  // jogador pousar. `mapWorldGen` invalida os pedaços de um rebuild
+  // antigo se outro rebuild começar no meio (troca de mapa rápida).
+  // No fim, `renderer.compile` pré-compila os shaders (warmup): a
+  // primeira renderização da partida não dá aquela travada de compilação
+  // no meio da luta. Tudo isso é só construção/visual — colisão, loot,
+  // zona e bots são do servidor e não dependem daqui.
   private rebuildMapWorld(mapId: MapId): void {
+    const gen = ++this.mapWorldGen;
     this.activeMapId = mapId;
     disposeObject3D(this.mapWorldGroup);
     this.mapWorldGroup.clear();
@@ -1168,14 +1269,39 @@ export class BattleRoyaleEngine {
     this.physicsProps = [];
     this.jumpPadRigs = [];
 
+    // Chão primeiro, na hora: o jogador cai do céu e o chão tem que
+    // existir antes de qualquer coisa.
     this.oceanMesh = this.buildWaterPlane(mapId);
     this.buildTerrainAndRoads(mapId);
-    this.buildHouses(mapId);
-    this.buildInstancedFoliageAndRocks(mapId);
-    this.buildMovableProps(mapId);
-    this.buildJumpPads(mapId);
     this.applyAtmosphereSky(false);
     this.renderer.shadowMap.needsUpdate = true;
+
+    // Resto em pedaços (8 casas por quadro).
+    const world = getMapWorld(mapId);
+    const houses = world.houses;
+    let hi = 0;
+    const step = () => {
+      if (gen !== this.mapWorldGen || this.disposed) return;
+      const end = Math.min(houses.length, hi + 8);
+      for (; hi < end; hi++) {
+        const houseGroup = createModularBuilding(houses[hi], this.textures, this.isSoftwareGl, mapId, hi);
+        this.mapWorldGroup.add(houseGroup);
+      }
+      if (hi < houses.length) {
+        requestAnimationFrame(step);
+        return;
+      }
+      if (gen !== this.mapWorldGen || this.disposed) return;
+      this.buildInstancedFoliageAndRocks(mapId);
+      this.buildMovableProps(mapId);
+      this.buildJumpPads(mapId);
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Warmup é melhor esforço — se falhar, o jogo segue normal.
+      }
+    };
+    requestAnimationFrame(step);
   }
 
   private buildJumpPads(mapId: MapId): void {
@@ -1226,8 +1352,8 @@ export class BattleRoyaleEngine {
   private buildTerrainAndRoads(mapId: MapId): void {
     const world = getMapWorld(mapId);
     const isCanyon = mapId === 'canyon_rubro';
-    const size = 450;
-    const segs = 112;
+    const size = 520;
+    const segs = 128;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -1332,14 +1458,6 @@ export class BattleRoyaleEngine {
       roadMesh.receiveShadow = true;
       this.mapWorldGroup.add(roadMesh);
     }
-  }
-
-  private buildHouses(mapId: MapId): void {
-    const world = getMapWorld(mapId);
-    world.houses.forEach((h, idx) => {
-      const houseGroup = createModularBuilding(h, this.textures, this.isSoftwareGl, mapId, idx);
-      this.mapWorldGroup.add(houseGroup);
-    });
   }
 
   private buildInstancedFoliageAndRocks(mapId: MapId): void {
@@ -1610,6 +1728,7 @@ export class BattleRoyaleEngine {
           vTiltZ: 0,
           radius: 0.44,
           halfH: 0.475,
+          culled: false,
         });
         _dummy.position.set(b.x, y, b.z);
         _dummy.rotation.set(0, idx * 0.7, 0);
@@ -1650,6 +1769,7 @@ export class BattleRoyaleEngine {
           vTiltZ: 0,
           radius: 0.52,
           halfH: 0.39,
+          culled: false,
         });
         _dummy.position.set(c.x, y, c.z);
         _dummy.rotation.set(0, idx * 1.1, 0);
@@ -1690,6 +1810,7 @@ export class BattleRoyaleEngine {
           vTiltZ: 0,
           radius: 0.3,
           halfH: 0.34,
+          culled: false,
         });
         _dummy.position.set(cn.x, y, cn.z);
         _dummy.rotation.set(0, 0, 0);
@@ -1700,6 +1821,101 @@ export class BattleRoyaleEngine {
       this.coneInst.instanceMatrix.needsUpdate = true;
       this.mapWorldGroup.add(this.coneInst);
     }
+  }
+
+  /**
+   * Culling de props pequenos por nível de desempenho (tabela PERF_TIERS):
+   * barris/caixas/cones além de `propCullDistance` do jogador são
+   * escondidos (matriz com escala 0) e restaurados quando o jogador se
+   * aproxima. NADA é removido: a física e o colisor continuam ativos, e
+   * o loot/casas/árvores nunca entram aqui. Roda no máximo 2× por segundo.
+   * Um prop escondido que for arremessado continua simulado; a matriz só
+   * volta a ser escrita quando ele reaparecer (o passo de física pula a
+   * escrita de props `culled`).
+   */
+  private cullFarProps(now: number): void {
+    if (this.inLobby) return;
+    if (now - this.lastCullAt < 500) return;
+    this.lastCullAt = now;
+    if (Number.isFinite(this.propCullDistance) && this.physicsProps.length > 0) {
+      const cullSq = this.propCullDistance * this.propCullDistance;
+      let barrelDirty = false;
+      let crateDirty = false;
+      let coneDirty = false;
+      for (const pr of this.physicsProps) {
+        const dx = pr.x - this.px;
+        const dz = pr.z - this.pz;
+        const wantCulled = dx * dx + dz * dz > cullSq;
+        if (wantCulled === pr.culled) continue;
+        pr.culled = wantCulled;
+        _dummy.position.set(pr.x, pr.y, pr.z);
+        _dummy.rotation.set(pr.tiltX, pr.yaw, pr.tiltZ);
+        _dummy.scale.setScalar(wantCulled ? 0 : 1);
+        _dummy.updateMatrix();
+        if (pr.kind === 'barrel' && this.barrelInst) {
+          this.barrelInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+          barrelDirty = true;
+        } else if (pr.kind === 'crate' && this.crateInst) {
+          this.crateInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+          crateDirty = true;
+        } else if (pr.kind === 'cone' && this.coneInst) {
+          this.coneInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+          coneDirty = true;
+        }
+      }
+      if (barrelDirty && this.barrelInst) this.barrelInst.instanceMatrix.needsUpdate = true;
+      if (crateDirty && this.crateInst) this.crateInst.instanceMatrix.needsUpdate = true;
+      if (coneDirty && this.coneInst) this.coneInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Loot no chão além de lootCullDistance some (só o desenho; pegar
+    // loot, minimapa e o aviso "perto" não dependem da visibilidade).
+    // Loot é pequeno e some na névoa longe mesmo — no Leve (70 m) isso
+    // corta ~200 meshes da cena. Sem culling no Alto (Infinity).
+    if (Number.isFinite(this.lootCullDistance)) {
+      const lootCullSq = this.lootCullDistance * this.lootCullDistance;
+      for (const mesh of this.lootMeshes.values()) {
+        const dx = mesh.position.x - this.px;
+        const dz = mesh.position.z - this.pz;
+        mesh.visible = dx * dx + dz * dz <= lootCullSq;
+      }
+    }
+  }
+
+  /** Restaura todo o loot escondido (ao subir para o Alto, que não usa
+   *  culling, ou ao trocar de mapa). */
+  private restoreCulledLoot(): void {
+    for (const mesh of this.lootMeshes.values()) mesh.visible = true;
+  }
+
+  /** Restaura todos os props escondidos (ao subir para o Alto, que não
+   *  usa culling, ou ao trocar de mapa). */
+  private restoreCulledProps(): void {
+    if (this.physicsProps.length === 0) return;
+    let barrelDirty = false;
+    let crateDirty = false;
+    let coneDirty = false;
+    for (const pr of this.physicsProps) {
+      if (!pr.culled) continue;
+      pr.culled = false;
+      _dummy.position.set(pr.x, pr.y, pr.z);
+      _dummy.rotation.set(pr.tiltX, pr.yaw, pr.tiltZ);
+      _dummy.scale.setScalar(1);
+      _dummy.updateMatrix();
+      if (pr.kind === 'barrel' && this.barrelInst) {
+        this.barrelInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+        barrelDirty = true;
+      } else if (pr.kind === 'crate' && this.crateInst) {
+        this.crateInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+        crateDirty = true;
+      } else if (pr.kind === 'cone' && this.coneInst) {
+        this.coneInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+        coneDirty = true;
+      }
+    }
+    if (barrelDirty && this.barrelInst) this.barrelInst.instanceMatrix.needsUpdate = true;
+    if (crateDirty && this.crateInst) this.crateInst.instanceMatrix.needsUpdate = true;
+    if (coneDirty && this.coneInst) this.coneInst.instanceMatrix.needsUpdate = true;
   }
 
   private buildParticlePool(): void {
@@ -1815,7 +2031,7 @@ export class BattleRoyaleEngine {
     const isCanyonClear = isMatch && this.activeMapId === 'canyon_rubro';
 
     const targetFogDensity =
-      preset.fogDensity * (isRealistic ? 1.08 : 0.96) * (this.quality === 'low' ? 1.6 : 1);
+      preset.fogDensity * (isRealistic ? 1.08 : 0.96) * this.fogDensityMul;
     _fogTargetColor.setHex(preset.fogColor);
     if (isCanyonClear) _fogTargetColor.lerp(_color.setHex(0xeed3b4), 0.55);
 
@@ -2504,11 +2720,38 @@ export class BattleRoyaleEngine {
     this.quality = quality;
     this.controlScheme = controlScheme;
     this.targetFps = targetFps;
+    // O nível deriva da qualidade (tabela PERF_TIERS). O piso do
+    // auto-degrade é UM nível abaixo do nível escolhido — e só é
+    // recalculado quando o nível MUDA de verdade: quando o App ecoa de
+    // volta um nível que o auto-degrade já baixou, o piso antigo é
+    // mantido (senão o degrade desceria um nível a cada eco).
+    const newTier = perfTierForQuality(quality);
+    if (newTier !== this.perfTier) {
+      this.degradeFloorTier = lowerPerfTier(newTier);
+    }
+    this.perfTier = newTier;
+    this.lowFpsWindows = 0;
+    this.dynamicScale = 1.0;
     if (this.autoOptimize !== autoOptimize) {
       this.autoOptimize = autoOptimize;
       if (!autoOptimize) this.dynamicScale = 1.0;
     }
     this.applyResolutionAndQuality();
+  }
+
+  /** Nível de desempenho atual (Leve/Equilibrado/Alto). */
+  public getPerfTier(): PerfTier {
+    return this.perfTier;
+  }
+
+  /** Troca o nível e avisa o App (para o lobby refletir o auto-degrade). */
+  private applyPerfTier(tier: PerfTier, notify: boolean): void {
+    this.perfTier = tier;
+    this.quality = PERF_TIERS[tier].quality;
+    this.dynamicScale = 1.0;
+    this.lowFpsWindows = 0;
+    this.applyResolutionAndQuality();
+    if (notify) this.onPerfTierAutoChange?.(tier);
   }
 
   public applyResolutionAndQuality(): void {
@@ -2517,18 +2760,16 @@ export class BattleRoyaleEngine {
     const viewH = Math.max(240, Math.floor(rect.height || window.innerHeight));
 
     const isRealistic = this.quality === 'realistic';
+    // Níveis de Desempenho (perfTiers.ts): TODOS os parâmetros de render
+    // vêm da tabela PERF_TIERS — nada de número mágico espalhado aqui.
+    // 'ultra'/'realistic' usam a base do Alto e ganham os extras antigos.
+    const spec = PERF_TIERS[this.perfTier];
     const preset = MSI5_RESOLUTIONS.find((r) => r.id === this.resolutionId);
     let renderW = viewW;
     let renderH = viewH;
 
     const qualityResScale =
-      isRealistic || this.quality === 'ultra'
-        ? 1.0
-        : this.quality === 'high'
-        ? 0.9
-        : this.quality === 'medium'
-        ? 0.78
-        : 0.55;
+      isRealistic || this.quality === 'ultra' ? 1.0 : spec.resScale;
     const effectiveScale = qualityResScale * (this.autoOptimize && !isRealistic ? this.dynamicScale : 1.0);
 
     if (preset && preset.width > 0 && preset.height > 0 && this.controlScheme === 'emulator') {
@@ -2538,27 +2779,40 @@ export class BattleRoyaleEngine {
       this.renderer.setPixelRatio(isRealistic ? Math.min(window.devicePixelRatio || 1, 1.5) : 1);
       this.camera.aspect = preset.width / preset.height;
     } else {
+      // Pixel ratio máximo por nível: Leve 0.6 fixo, Médio 0.95 fixo,
+      // Alto até 1.35 do DPR do aparelho (Ultra 1.75, Realista 2.0).
       const baseDpr =
         isRealistic
           ? Math.min(window.devicePixelRatio || 1, 2.0)
           : this.quality === 'ultra'
           ? Math.min(window.devicePixelRatio || 1, 1.75)
-          : this.quality === 'high'
-          ? Math.min(window.devicePixelRatio || 1, 1.35)
-          : this.quality === 'medium'
-          ? 0.95
-          : 0.6;
+          : spec.maxPixelRatio;
       const dpr = Math.max(0.5, baseDpr * (this.autoOptimize && !isRealistic ? this.dynamicScale : 1.0));
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : dpr);
       this.camera.aspect = viewW / viewH;
     }
 
     this.renderer.setSize(renderW, renderH, false);
-    // Celular fraco (Leve): encurta a distância de visão para desenhar
-    // menos mundo por frame; partículas também caem.
-    this.camera.far = this.quality === 'low' ? 420 : 650;
+    // Saturação estilo Free Fire por nível (o filtro fixo saturate(0.86)
+    // foi removido do construtor): cores vivas no Médio/Alto, nenhum
+    // filtro no Leve (celular fraco não paga o custo do filtro CSS).
+    if (this.isSoftwareGl || this.quality === 'low') {
+      this.renderer.domElement.style.filter = '';
+    } else {
+      this.renderer.domElement.style.filter = spec.saturation;
+    }
+    // Nível Leve: encurta a distância de visão para desenhar menos mundo
+    // por frame; partículas também caem (tabela PERF_TIERS).
+    this.camera.far = spec.farPlane;
     this.particleScale =
-      this.quality === 'low' ? 0.35 : this.quality === 'medium' ? 0.7 : this.quality === 'high' ? 0.9 : 1.0;
+      isRealistic || this.quality === 'ultra' ? 1.0 : spec.particleScale;
+    this.fogDensityMul = isRealistic ? 1.08 : spec.fogDensityMul;
+    this.shadowUpdateMs = spec.shadowUpdateMs;
+    this.propCullDistance = spec.propCullDistance;
+    this.lootCullDistance = spec.lootCullDistance;
+    // Sem culling no Alto: restaura na hora qualquer prop escondido.
+    if (!Number.isFinite(this.propCullDistance)) this.restoreCulledProps();
+    if (!Number.isFinite(this.lootCullDistance)) this.restoreCulledLoot();
     this.camera.updateProjectionMatrix();
 
     // Realistic ocean & reflection intensity (weather lighting/fog handled smoothly by stepWeatherVisuals)
@@ -2572,10 +2826,11 @@ export class BattleRoyaleEngine {
     }
 
     if (!this.isSoftwareGl) {
+      // Sombras por nível (tabela PERF_TIERS): Leve OFF, Médio 1024,
+      // Alto 2048. Antes o Médio não tinha sombra nenhuma; agora tem,
+      // mas com atualização limitada (250 ms) para não pesar no Moto G9.
       const wantShadows =
-        isRealistic ||
-        this.quality === 'ultra' ||
-        (this.quality === 'high' && this.dynamicScale > 0.8);
+        isRealistic || this.quality === 'ultra' || spec.shadowMapSize > 0;
       this.renderer.shadowMap.enabled = wantShadows;
       const useBump = isRealistic || this.quality === 'high' || this.quality === 'ultra';
       if (this.terrainMat) {
@@ -2584,8 +2839,15 @@ export class BattleRoyaleEngine {
       }
       if (this.rockMat) this.rockMat.bumpScale = isRealistic ? 0.3 : useBump ? 0.14 : 0;
 
-      const targetMapSize = isRealistic ? 2048 : this.quality === 'ultra' && !this.autoOptimize ? 1536 : 1024;
-      if (this.sunLight.shadow.mapSize.width !== targetMapSize) {
+      const targetMapSize = isRealistic
+        ? 2048
+        : this.quality === 'ultra'
+        ? this.autoOptimize
+          ? 1024
+          : 1536
+        : spec.shadowMapSize;
+      // Leve tem shadowMapSize 0 (sombras OFF): não redimensiona o mapa.
+      if (targetMapSize > 0 && this.sunLight.shadow.mapSize.width !== targetMapSize) {
         this.sunLight.shadow.mapSize.set(targetMapSize, targetMapSize);
         if (this.sunLight.shadow.map) {
           this.sunLight.shadow.map.dispose();
@@ -2596,13 +2858,20 @@ export class BattleRoyaleEngine {
     }
   }
 
+  /** Troca as armas atuais (lobby + jogadores) para os GLBs Quaternius. */
+  private refreshAllWeaponModels(): void {
+    if (this.lobbyRig) refreshCharacterWeapon(this.lobbyRig);
+    for (const rig of this.playerRigs.values()) refreshCharacterWeapon(rig);
+  }
+
   private rebuildLobbyRig(): void {
     if (this.lobbyRig) {
       this.scene.remove(this.lobbyRig.group);
       disposeCharacterRig(this.lobbyRig);
       this.lobbyRig = null;
     }
-    this.lobbyRig = isRogueGlbReady()
+    const lobbyChar = this.lobbyAppearance.characterGlb ?? 'paratrooper';
+    this.lobbyRig = isCharacterGlbReady(lobbyChar)
       ? createGlbCharacterModel('Operador', true, false, this.textures.contactShadow, this.lobbyAppearance, 'lobby')
       : createCharacterModel(
           'Operador',
@@ -2621,16 +2890,18 @@ export class BattleRoyaleEngine {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  /** Troca os rigs atuais (lobby + jogadores) para o Rogue GLB do GitHub. */
+  /** Troca os rigs atuais (lobby + jogadores) para o GLB do GitHub. */
   private upgradeRigsToGlb(): void {
-    if (!isRogueGlbReady()) return;
-    if (this.lobbyRig && !this.lobbyRig.glb) {
+    const lobbyChar = this.lobbyAppearance.characterGlb ?? 'paratrooper';
+    if (this.lobbyRig && !this.lobbyRig.glb && isCharacterGlbReady(lobbyChar)) {
       this.rebuildLobbyRig();
     }
     if (!this.latestSnapshot) return;
     for (const p of this.latestSnapshot.players) {
       const old = this.playerRigs.get(p.id);
       if (!old || old.glb) continue;
+      // Bots usam Rogue; o jogador usa o personagem escolhido no Operador.
+      if (!isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')) continue;
       this.scene.remove(old.group);
       disposeCharacterRig(old);
       const rig = createGlbCharacterModel(
@@ -2645,7 +2916,10 @@ export class BattleRoyaleEngine {
       );
       this.playerRigs.set(p.id, rig);
       this.scene.add(rig.group);
-      swapCharacterWeapon(rig, p.weapons[p.activeSlot]?.weaponId || 'm416', p.appearance?.weaponFinish ?? rig.currentFinish);
+      const glbWeaponId = p.weapons[p.activeSlot]?.weaponId;
+      if (glbWeaponId) {
+        swapCharacterWeapon(rig, glbWeaponId, p.appearance?.weaponFinish ?? rig.currentFinish);
+      }
     }
   }
 
@@ -2691,6 +2965,18 @@ export class BattleRoyaleEngine {
     if (appearance.scopeId) {
       this.activeScope = appearance.scopeId;
     }
+    // Personagem novo (Paraquedista/Médica/Humano/Bárbaro/Mago): carrega
+    // o GLB dele e refaz o rig do lobby quando chegar — sem travar nada
+    // se falhar. O Rogue já carrega no arranque (ver o preload acima).
+    const charId = appearance.characterGlb ?? 'paratrooper';
+    if (charId !== 'rogue' && !isCharacterGlbReady(charId)) {
+      loadCharacterGlb(charId).then(() => {
+        if ((this.lobbyAppearance.characterGlb ?? 'paratrooper') === charId) {
+          this.rebuildLobbyRig();
+          this.pushHud(true);
+        }
+      });
+    }
     this.rebuildLobbyRig();
   }
 
@@ -2701,21 +2987,11 @@ export class BattleRoyaleEngine {
   public cycleScope(): void {
     const idx = SCOPE_ORDER.indexOf(this.activeScope);
     this.activeScope = SCOPE_ORDER[(idx + 1) % SCOPE_ORDER.length];
-    this.syncLocalWeaponScope();
     this.pushHud(true);
-  }
-
-  /** Mostra a mira 3D na arma local assim que ela muda. */
-  private syncLocalWeaponScope(): void {
-    const rig = this.playerRigs.get(this.localId);
-    if (!rig || (rig.currentScope ?? null) === this.activeScope) return;
-    rig.currentScope = this.activeScope;
-    refreshCharacterWeapon(rig);
   }
 
   public setScope(scopeId: ScopeId): void {
     this.activeScope = scopeId;
-    this.syncLocalWeaponScope();
     this.pushHud(true);
   }
 
@@ -2853,11 +3129,9 @@ export class BattleRoyaleEngine {
             Number.isFinite(msg.hitY) &&
             Number.isFinite(msg.hitZ)
           ) {
-            const projected = new THREE.Vector3(
-              msg.hitX,
-              msg.hitY + (isHeadshot ? 0.28 : 0.12),
-              msg.hitZ
-            ).project(this.camera);
+            const projected = _hitProj
+              .set(msg.hitX, msg.hitY + (isHeadshot ? 0.28 : 0.12), msg.hitZ)
+              .project(this.camera);
             if (projected.z >= -1 && projected.z <= 1) {
               sx = Math.max(16, Math.min(84, (projected.x * 0.5 + 0.5) * 100));
               sy = Math.max(18, Math.min(76, (-projected.y * 0.5 + 0.5) * 100));
@@ -3319,8 +3593,8 @@ export class BattleRoyaleEngine {
     const cosY = Math.cos(this.yaw);
     const cosP = Math.cos(this.pitch);
     const forwardDist = callType === 'cover' || callType === 'zone' ? 2.5 : 22;
-    const tx = THREE.MathUtils.clamp(this.px - sinY * cosP * forwardDist, -204, 204);
-    const tz = THREE.MathUtils.clamp(this.pz - cosY * cosP * forwardDist, -204, 204);
+    const tx = THREE.MathUtils.clamp(this.px - sinY * cosP * forwardDist, -236, 236);
+    const tz = THREE.MathUtils.clamp(this.pz - cosY * cosP * forwardDist, -236, 236);
     const ty = groundHeightAt(tx, tz, this.activeMapId);
 
     this.sendWs({
@@ -3389,27 +3663,16 @@ export class BattleRoyaleEngine {
     this.pushHud(true);
   }
 
-  // Pular do avião (2026-12-09, GitHub ZombsClone/ZONEFALL: pulo com tecla,
-  // paraquedas depois, sem atirar até pousar). Espaço no PC / botão PULAR
-  // no celular. O servidor confirma a queda livre; se o avião acabar, ele
-  // joga todo mundo para fora sozinho.
-  public jumpFromPlane(): void {
-    if (this.inLobby || this.dropPhase !== 'plane') return;
-    tacticalAudio.unlock();
-    this.dropPhase = 'skydive';
-    this.parachuteOpenAt = 0;
-    this.vy = -4;
-    this.onGround = false;
-    this.sendWs({ type: 'jump_from_plane' });
-    this.pushHud(true);
-  }
-
+  // Sem fase dentro do avião (2026-12-09): a partida já começa em queda
+  // livre no céu (dropPhase 'skydive' vindo do snapshot); não há botão
+  // PULAR nem jumpFromPlane. O paraquedas abre sozinho aos 20 m do chão
+  // ou manualmente com Espaço / botão PARAQUEDAS durante a queda.
   public openParachute(): void {
     if (this.inLobby || this.dropPhase !== 'skydive') return;
     tacticalAudio.unlock();
     this.dropPhase = 'parachute';
     this.parachuteOpenAt = performance.now();
-    this.vy = Math.max(this.vy, -6.2);
+    this.vy = Math.max(this.vy, -8.5);
     tacticalAudio.playParachuteOpen();
     this.spawnParticles(this.px, this.py + 2.4, this.pz, 0xf8fafc, 10, 4.2);
     this.pushHud(true);
@@ -3433,10 +3696,6 @@ export class BattleRoyaleEngine {
     tacticalAudio.unlock();
     const now = performance.now();
     if (action === 'jump') {
-      if (this.dropPhase === 'plane') {
-        this.jumpFromPlane();
-        return;
-      }
       if (this.dropPhase === 'skydive') {
         const gY = groundHeightAt(this.px, this.pz, this.activeMapId);
         const surfY = WATER_LEVEL - gY > 0.65 ? WATER_LEVEL - 0.98 : gY;
@@ -3687,8 +3946,8 @@ export class BattleRoyaleEngine {
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    const bx = THREE.MathUtils.clamp(this.px - sinY * 2.45, -204, 204);
-    const bz = THREE.MathUtils.clamp(this.pz - cosY * 2.45, -204, 204);
+    const bx = THREE.MathUtils.clamp(this.px - sinY * 2.45, -236, 236);
+    const bz = THREE.MathUtils.clamp(this.pz - cosY * 2.45, -236, 236);
     this.sendWs({
       type: 'deploy_barricade',
       x: bx,
@@ -3722,6 +3981,10 @@ export class BattleRoyaleEngine {
     } else if (nearby.kind === 'loot') {
       this.sendWs({ type: 'loot', lootId: nearby.id });
       tacticalAudio.playPickup();
+      // Mira no chão: equipa na hora do pickup (o servidor confirma e
+      // guarda na appearance). Trocar de arma mantém a mira equipada.
+      const picked = (this.latestSnapshot.loot ?? this.cachedLoot).find((l) => l.id === nearby.id);
+      if (picked && picked.kind === 'scope' && picked.scopeId) this.setScope(picked.scopeId);
     } else if (nearby.kind === 'vehicle') {
       this.sendWs({ type: 'vehicle_toggle', vehicleId: nearby.id });
     }
@@ -3790,7 +4053,7 @@ export class BattleRoyaleEngine {
       activePlayerIds.add(p.id);
       let rig = this.playerRigs.get(p.id);
       if (!rig) {
-        rig = isRogueGlbReady()
+        rig = isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')
           ? createGlbCharacterModel(
               p.name,
               p.id === this.localId,
@@ -3816,19 +4079,30 @@ export class BattleRoyaleEngine {
       } else if (p.id !== this.localId) {
         updateCharacterNameplate(rig, p.name, p.isBot, p.clanTag, p.clanColor);
       }
-      rig.group.visible = p.alive && !p.inVehicleId && p.dropPhase !== 'plane';
-      const weaponId = p.weapons[p.activeSlot]?.weaponId || 'm416';
-      swapCharacterWeapon(
-        rig,
-        weaponId,
-        p.appearance?.weaponFinish ?? rig.currentFinish,
-        p.id === this.localId ? this.activeScope : (p.appearance?.scopeId ?? null)
-      );
+      rig.group.visible = p.alive && !p.inVehicleId;
+      // Só troca a arma se houver uma no slot ativo: sem arma, o
+      // personagem fica de mãos vazias (estilo Free Fire).
+      const activeWeaponId = p.weapons[p.activeSlot]?.weaponId;
+      if (activeWeaponId) {
+        // Mira equipada (C: miras 1x–6x/AWM no chão): passa a mira atual
+        // como 4º argumento — sem ela o modelo da arma perde a mira.
+        const scopeId = p.id === this.localId
+          ? this.activeScope
+          : (p.appearance?.scopeId ?? rig.currentScopeId ?? 'red_dot');
+        swapCharacterWeapon(rig, activeWeaponId, p.appearance?.weaponFinish ?? rig.currentFinish, scopeId);
+      }
 
       if (p.id === this.localId && !this.victoryActive) {
-        // O servidor pode estar À FRENTE do cliente (pulo automático no fim
-        // da rota do avião): adota a fase do servidor, senão o cliente fica
-        // preso no avião mandando state 'plane' para sempre (bug 2026-12-09).
+        // Adota o slot ativo do servidor: quando o jogador pega uma 2ª
+        // arma, o servidor a coloca no slot vazio e o ativa — sem isso o
+        // 'state' do cliente (20 Hz) desfaria a troca na hora.
+        if (p.activeSlot !== this.activeSlot) {
+          this.activeSlot = p.activeSlot;
+          this.localReloadUntil = 0;
+        }
+        // O servidor pode estar À FRENTE do cliente: adota a fase do
+        // servidor (skydive → parachute → landed), senão o cliente fica
+        // dessincronizado (bug 2026-12-09). Não há mais fase 'plane'.
         const phaseOrder: Record<DropPhase, number> = { plane: 0, skydive: 1, parachute: 2, landed: 3 };
         if (phaseOrder[p.dropPhase] > phaseOrder[this.dropPhase] && this.dropPhase !== 'landed') {
           this.px = p.x;
@@ -3847,7 +4121,7 @@ export class BattleRoyaleEngine {
             this.dropPhase = 'skydive';
             this.parachuteOpenAt = 0;
           } else if (p.dropPhase === 'parachute') {
-            this.vy = -6.1;
+            this.vy = -8.5;
             this.onGround = false;
             this.dropPhase = 'parachute';
             this.parachuteOpenAt = performance.now();
@@ -3856,23 +4130,6 @@ export class BattleRoyaleEngine {
             this.onGround = true;
             this.dropPhase = 'landed';
           }
-          this.pushHud(true);
-        } else if (p.dropPhase === 'plane' && this.dropPhase === 'landed') {
-          // Dentro do avião: a posição é a do avião (servidor manda).
-          this.px = p.x;
-          this.py = p.y;
-          this.pz = p.z;
-          this.yaw = p.yaw;
-          this.pitch = -0.42;
-          this.pvx = 0;
-          this.pvz = 0;
-          this.vy = 0;
-          this.onGround = false;
-          this.crouching = false;
-          this.sprinting = false;
-          this.adsActive = false;
-          this.dropPhase = 'plane';
-          this.parachuteOpenAt = 0;
           this.pushHud(true);
         } else if (p.dropPhase === 'skydive' && this.dropPhase === 'landed') {
           const gY = groundHeightAt(p.x, p.z, this.activeMapId);
@@ -4274,7 +4531,8 @@ export class BattleRoyaleEngine {
 
     const b = this.pcControls.bindings;
 
-    // Airborne Skydive & Parachute Glide Physics
+    // Airborne Skydive & Parachute Glide Physics (sem fase de avião: a
+    // partida já começa em queda livre no céu)
     if (this.dropPhase !== 'landed') {
       this.adsActive = false;
       this.mouseFireDown = false;
@@ -4283,31 +4541,6 @@ export class BattleRoyaleEngine {
       this.crouching = false;
       this.sprinting = false;
       tacticalAudio.updateVehicleEngine(false, 0);
-
-      // Dentro do avião: acompanha o avião (posição do snapshot), sem
-      // gravidade e sem atirar. Pular = Espaço / botão PULAR.
-      if (this.dropPhase === 'plane') {
-        const heli = this.latestSnapshot?.helicopter;
-        if (heli && heli.kind === 'plane') {
-          this.px = heli.x;
-          this.py = heli.y;
-          this.pz = heli.z;
-          this.yaw = heli.yaw;
-        }
-        this.vy = 0;
-        this.pvx = 0; this.pvz = 0;
-        if (now - this.lastNetSendAt > 50) {
-          this.lastNetSendAt = now;
-          this.sendWs({
-            type: 'state',
-            x: this.px, y: this.py, z: this.pz,
-            yaw: this.yaw, pitch: this.pitch,
-            vx: 0, vz: 0, crouching: false, sprinting: false,
-            activeSlot: this.activeSlot, dropPhase: this.dropPhase,
-          });
-        }
-        return;
-      }
 
       let inputFwd =
         (this.keys.has(b.moveForward) || this.keys.has('ArrowUp') ? 1 : 0) -
@@ -4334,11 +4567,22 @@ export class BattleRoyaleEngine {
         this.pvx = THREE.MathUtils.damp(this.pvx, targetVx, 4.4, dt);
         this.pvz = THREE.MathUtils.damp(this.pvz, targetVz, 4.4, dt);
 
-        const targetVy = inputFwd > 0.2 ? -18.5 : inputFwd < -0.2 ? -9.5 : -12.8;
+        // Queda livre estilo Blood Strike: mais rápida que antes (-12.8) para
+        // a descida não demorar — de 90 m até abrir o paraquedas são ~4 s.
+        const targetVy = inputFwd > 0.2 ? -21 : inputFwd < -0.2 ? -11 : -16.5;
         this.vy = THREE.MathUtils.damp(this.vy, targetVy, 6.0, dt);
 
-        this.px = THREE.MathUtils.clamp(this.px + this.pvx * dt, -204, 204);
-        this.pz = THREE.MathUtils.clamp(this.pz + this.pvz * dt, -204, 204);
+        // Queda na terra (2026-12-10, pedido do Gilberto): durante a queda
+        // o jogador não voa para o mar — se o próximo passo cair na água,
+        // ele fica onde está (só na queda; depois de pousar, nadar segue
+        // liberado). O servidor já faz o spawn nascer em terra.
+        const prevPx = this.px, prevPz = this.pz;
+        this.px = THREE.MathUtils.clamp(this.px + this.pvx * dt, -236, 236);
+        this.pz = THREE.MathUtils.clamp(this.pz + this.pvz * dt, -236, 236);
+        if (!isLandPoint(this.px, this.pz, this.activeMapId)) {
+          this.px = prevPx;
+          this.pz = prevPz;
+        }
         this.py += this.vy * dt;
 
         if (Math.random() < 0.35) {
@@ -4355,7 +4599,9 @@ export class BattleRoyaleEngine {
 
         const curG = groundHeightAt(this.px, this.pz, this.activeMapId);
         const surfY = WATER_LEVEL - curG > 0.65 ? WATER_LEVEL - 0.98 : curG;
-        if (this.py - surfY <= 28) {
+        // Paraquedas abre sozinho aos 20 m do chão (Blood Strike) — antes
+        // era 28 m e a descida de 80 m levava quase 1 minuto no teste ao vivo.
+        if (this.py - surfY <= 20) {
           this.openParachute();
         }
       } else {
@@ -4366,11 +4612,19 @@ export class BattleRoyaleEngine {
         this.pvx = THREE.MathUtils.damp(this.pvx, targetVx, 3.8, dt);
         this.pvz = THREE.MathUtils.damp(this.pvz, targetVz, 3.8, dt);
 
-        const targetVy = inputFwd > 0.25 ? -7.6 : inputFwd < -0.25 ? -4.5 : -6.1;
+        // Descida de paraquedas mais rápida (-8.5 m/s em vez de -6.1): do
+        // alto do paraquedas até o chão são ~2,5 s, não quase 1 minuto.
+        const targetVy = inputFwd > 0.25 ? -10.5 : inputFwd < -0.25 ? -6.0 : -8.5;
         this.vy = THREE.MathUtils.damp(this.vy, targetVy, 5.5, dt);
 
-        let nx = THREE.MathUtils.clamp(this.px + this.pvx * dt, -204, 204);
-        let nz = THREE.MathUtils.clamp(this.pz + this.pvz * dt, -204, 204);
+        let nx = THREE.MathUtils.clamp(this.px + this.pvx * dt, -236, 236);
+        let nz = THREE.MathUtils.clamp(this.pz + this.pvz * dt, -236, 236);
+        // Queda na terra (2026-12-10): de paraquedas também não voa para
+        // o mar — se o próximo passo cair na água, fica onde está.
+        if (!isLandPoint(nx, nz, this.activeMapId)) {
+          nx = this.px;
+          nz = this.pz;
+        }
         const curG = groundHeightAt(nx, nz, this.activeMapId);
         if (this.py - curG < 6.5) {
           const wallResolved = resolveCircleWallCollision(nx, nz, 0.45, false, this.activeMapId);
@@ -4673,11 +4927,8 @@ export class BattleRoyaleEngine {
     // Shooting (supports held fire AND quick single taps latched via pendingShot)
     const firing = this.mouseFireDown || this.mobileFireDown || this.gamepadFireDown || this.pendingShot;
     if (firing) this.sprinting = false; // atirar cancela o sprint
-    // Na água a arma falha: ninguém dispara enquanto está nadando.
-    const inWaterNow = WATER_LEVEL - groundHeightAt(this.px, this.pz, this.activeMapId) > 0.65;
-    if (inWaterNow) this.pendingShot = false;
     const slot = me.weapons[this.activeSlot] || me.weapons[0];
-    if (firing && slot && !inWaterNow && this.dropPhase === 'landed') {
+    if (firing && slot) {
       if (now < this.localReloadUntil) {
         this.pendingShot = false;
       } else if (slot.ammo <= 0) {
@@ -4710,7 +4961,7 @@ export class BattleRoyaleEngine {
               (this.sprinting || Math.hypot(this.pvx, this.pvz) > 4 ? 1.35 : 1);
             const spreadRad = spec.spread * spreadMult;
             if (spreadRad > 0) {
-              _v2.crossVectors(_v1, new THREE.Vector3(0, 1, 0));
+              _v2.crossVectors(_v1, _UP);
               if (_v2.lengthSq() < 1e-6) _v2.set(1, 0, 0);
               _v2.normalize();
               _v3.crossVectors(_v1, _v2).normalize();
@@ -4839,7 +5090,13 @@ export class BattleRoyaleEngine {
       ty <= WATER_LEVEL - 0.55;
 
     rig.shadowPlane.visible = pDropPhase === 'landed' && !inSwimWater;
-    rig.weaponAnchor.visible = pDropPhase === 'landed';
+    // Mãos vazias na queda (estilo Free Fire) e sem arma na mão enquanto
+    // o jogador não tiver nenhuma no slot ativo: a arma só aparece
+    // depois de pousar E ter uma arma.
+    const hasActiveWeaponGlb = isMe
+      ? Boolean(this.getLocalPlayerNet()?.weapons[this.activeSlot]?.weaponId)
+      : Boolean(p.weapons?.[p.activeSlot]?.weaponId);
+    rig.weaponAnchor.visible = pDropPhase === 'landed' && hasActiveWeaponGlb;
     rig.parachute.visible = pDropPhase === 'parachute';
     if (pDropPhase === 'parachute') {
       rig.parachuteScale = THREE.MathUtils.damp(rig.parachuteScale, 1, 14, dt);
@@ -4859,6 +5116,8 @@ export class BattleRoyaleEngine {
 
     const isCrouching = !inSwimWater && (isMe ? this.crouching : p.crouching);
     const isSprinting = !inSwimWater && (isMe ? this.sprinting : p.sprinting) && !isCrouching && spd > 4.8;
+    // Pose de queda livre / paraquedas: sem fase 'plane', não há pose parada
+    // na rampa.
     const isAirborne = !inSwimWater && (isMe ? !this.onGround : p.y > groundHeightAt(p.x, p.z, this.activeMapId) + 0.3);
     const isFiring = isMe && (this.mouseFireDown || this.mobileFireDown || now < this.muzzleFlashUntil);
     const isGelo = !inSwimWater && now < rig.geloAnimUntil;
@@ -4920,7 +5179,7 @@ export class BattleRoyaleEngine {
             this.lobbyRig,
             {
               speed: 0, crouching: false, sprinting: false, sliding: false,
-              airborne: false, aiming: false, firing: false,
+              airborne: false, aiming: false, firing: false, reloading: false,
               gelo: false, geloProgress: 0, dropPhase: 'landed', swimming: false,
               victory: false, victoryEmote: 'champion', victoryT: 0, elapsed,
             },
@@ -5182,7 +5441,13 @@ export class BattleRoyaleEngine {
           ty <= WATER_LEVEL - 0.55;
 
         rig.shadowPlane.visible = pDropPhase === 'landed' && !inSwimWater;
-        rig.weaponAnchor.visible = pDropPhase === 'landed';
+        // Mãos vazias na queda (estilo Free Fire) e sem arma na mão enquanto
+        // o jogador não tiver nenhuma no slot ativo: a arma só aparece
+        // depois de pousar E ter uma arma.
+        const hasActiveWeaponProc = isMe
+          ? Boolean(this.getLocalPlayerNet()?.weapons[this.activeSlot]?.weaponId)
+          : Boolean(p.weapons?.[p.activeSlot]?.weaponId);
+        rig.weaponAnchor.visible = pDropPhase === 'landed' && hasActiveWeaponProc;
 
         if (pDropPhase === 'skydive') {
           rig.parachute.visible = false;
@@ -5453,8 +5718,6 @@ export class BattleRoyaleEngine {
       for (const v of this.latestSnapshot.vehicles) {
         const vRig = this.vehicleRigs.get(v.id);
         if (!vRig) continue;
-        // Carro destruído some (a explosão aparece pelos efeitos do snapshot).
-        vRig.group.visible = v.hp > 0;
         vRig.group.position.x = THREE.MathUtils.damp(vRig.group.position.x, v.x, 12, dt);
         // Carro no chão exato do terreno (o y do servidor já vem certo,
         // mas isto corrige qualquer snapshot antigo/flutuante).
@@ -5942,9 +6205,11 @@ export class BattleRoyaleEngine {
       }
     }
 
-    // Smart throttled shadow updates (~8Hz or when player moves >= 2.2m) for massive GPU savings
+    // Atualização de sombra limitada por nível (tabela PERF_TIERS:
+    // Alto ~8 Hz, Médio 250 ms) para economizar GPU — sombras só são
+    // redesenhadas quando o jogador anda ≥ 2,2 m ou passa o intervalo.
     const moveSq = (this.px - this.lastShadowX) ** 2 + (this.pz - this.lastShadowZ) ** 2;
-    if (this.renderer.shadowMap.enabled && (moveSq > 4.8 || now - this.lastShadowAt > 130)) {
+    if (this.renderer.shadowMap.enabled && (moveSq > 4.8 || now - this.lastShadowAt > this.shadowUpdateMs)) {
       this.lastShadowX = this.px;
       this.lastShadowZ = this.pz;
       this.lastShadowAt = now;
@@ -5966,7 +6231,7 @@ export class BattleRoyaleEngine {
     const damping = 5.4;
 
     // 1. Canopy Trees (Wind sway + collision spring + vehicle knockdown)
-    if (!STATIC_TREES && this.trunkInst && this.crownInst) {
+    if (this.trunkInst && this.crownInst) {
       let anyTreeUpdated = false;
       const clusterOffsets: [number, number, number, number][] = [
         [0, 4.1, 0, 1.15],
@@ -6061,7 +6326,7 @@ export class BattleRoyaleEngine {
     }
 
     // 2. Coastal Palm Trees (breeze sway + flexible trunk + fronds)
-    if (!STATIC_TREES && this.palmTrunkInst && this.frondInst) {
+    if (this.palmTrunkInst && this.frondInst) {
       let anyPalmUpdated = false;
       for (let i = 0; i < this.palms.length; i++) {
         const p = this.palms[i];
@@ -6215,19 +6480,24 @@ export class BattleRoyaleEngine {
         if (Math.abs(pr.vx) < 0.03) pr.vx = 0;
         if (Math.abs(pr.vz) < 0.03) pr.vz = 0;
 
-        _dummy.position.set(pr.x, pr.y, pr.z);
-        _dummy.rotation.set(pr.tiltX, pr.yaw, pr.tiltZ);
-        _dummy.scale.setScalar(1);
-        _dummy.updateMatrix();
-        if (pr.kind === 'barrel' && this.barrelInst) {
-          this.barrelInst.setMatrixAt(pr.instIdx, _dummy.matrix);
-          barrelDirty = true;
-        } else if (pr.kind === 'crate' && this.crateInst) {
-          this.crateInst.setMatrixAt(pr.instIdx, _dummy.matrix);
-          crateDirty = true;
-        } else if (pr.kind === 'cone' && this.coneInst) {
-          this.coneInst.setMatrixAt(pr.instIdx, _dummy.matrix);
-          coneDirty = true;
+        // Prop escondido pelo culling de desempenho: a física continua,
+        // mas a matriz (escala 0) não é sobrescrita — ele reaparece no
+        // próximo passo de cullFarProps se o jogador se aproximar.
+        if (!pr.culled) {
+          _dummy.position.set(pr.x, pr.y, pr.z);
+          _dummy.rotation.set(pr.tiltX, pr.yaw, pr.tiltZ);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          if (pr.kind === 'barrel' && this.barrelInst) {
+            this.barrelInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+            barrelDirty = true;
+          } else if (pr.kind === 'crate' && this.crateInst) {
+            this.crateInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+            crateDirty = true;
+          } else if (pr.kind === 'cone' && this.coneInst) {
+            this.coneInst.setMatrixAt(pr.instIdx, _dummy.matrix);
+            coneDirty = true;
+          }
         }
       }
     }
@@ -6331,7 +6601,8 @@ export class BattleRoyaleEngine {
     this.onHudUpdate({
       connected: Boolean(this.ws && this.ws.readyState === WebSocket.OPEN),
       inLobby: this.inLobby,
-      characterGlbFailed: isRogueGlbFailed(),
+      characterGlbFailed:
+        isRogueGlbFailed() || isCharacterGlbFailed(this.lobbyAppearance.characterGlb ?? 'paratrooper'),
       pointerLocked: this.pointerLocked,
       playerId: this.localId,
       playerName: me?.name ?? '',
@@ -6586,7 +6857,11 @@ export class BattleRoyaleEngine {
         this.fpsFrames = 0;
       }
 
-      // Adaptive Auto-Optimization: tunes internal resolution scale to hold smooth FPS on mobile/PC
+      // Adaptive Auto-Optimization: tunes internal resolution scale to hold smooth FPS on mobile/PC.
+      // Evolução (níveis de desempenho): se o FPS continua baixo mesmo com
+      // o dynamicScale já no piso, o nível DESCE um degrau (Alto → Médio →
+      // Leve), no máximo até degradeFloorTier (um nível abaixo do inicial),
+      // e avisa o App para o lobby refletir. Nunca sobe de nível sozinho.
       if (this.autoOptimize && !this.isSoftwareGl) {
         this.optCheckAccum += dt;
         this.optCheckFrames += 1;
@@ -6595,19 +6870,31 @@ export class BattleRoyaleEngine {
           this.optCheckAccum = 0;
           this.optCheckFrames = 0;
           const desiredFloor = Math.min(54, this.targetFps * 0.65);
-          const scaleFloor = this.quality === 'low' ? 0.5 : 0.68;
+          const scaleFloor = PERF_TIERS[this.perfTier].dynamicScaleFloor;
           if (avgFps < desiredFloor && this.dynamicScale > scaleFloor) {
             this.dynamicScale = Math.max(
               scaleFloor,
               +(this.dynamicScale - (this.quality === 'low' ? 0.12 : 0.08)).toFixed(2)
             );
+            this.lowFpsWindows = 0;
             this.applyResolutionAndQuality();
+          } else if (avgFps < desiredFloor && this.perfTier !== this.degradeFloorTier) {
+            this.lowFpsWindows += 1;
+            if (this.lowFpsWindows >= 2) {
+              this.applyPerfTier(lowerPerfTier(this.perfTier), true);
+            }
           } else if (avgFps > Math.min(110, this.targetFps * 0.9) && this.dynamicScale < 1.0) {
             this.dynamicScale = Math.min(1.0, +(this.dynamicScale + 0.04).toFixed(2));
+            this.lowFpsWindows = 0;
             this.applyResolutionAndQuality();
+          } else {
+            this.lowFpsWindows = 0;
           }
         }
       }
+
+      // Culling de props pequenos por nível (no máximo 2×/s, ver cullFarProps).
+      this.cullFarProps(now);
 
       if (!this.inLobby) {
         this.pollGamepad(dt);

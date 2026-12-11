@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { MapId } from './protocol.ts';
 import { groundHeightAt, type HouseDef } from './worldData.ts';
+import { AIRFIELD_GLB_SCALE, cloneAirfieldGlb, loadAirfieldGlb } from './models.ts';
 import type { ProceduralTextureSet } from './textures.ts';
 
 /**
@@ -133,8 +134,20 @@ function getArchTextures(): ArchTexCache {
 }
 
 function resolveArchetype(h: HouseDef, variantIdx: number): Archetype {
+  // Novos estilos (2026-12-09): torre = composto de vigia, loja = vila moderna,
+  // posto = hangar de aço — reutilizam os arquétipos existentes (sem textura nova).
+  if (h.style === 'tower') return 'watch_compound';
+  if (h.style === 'shop') return 'modern_villa';
+  if (h.style === 'station') return 'steel_hangar';
   if (h.style === 'warehouse') return 'steel_hangar';
   if (h.style === 'barracks') return 'watch_compound';
+  // Estilos novos (2026-12-09): farmácia = vila moderna, bombeiros =
+  // hangar de aço, igreja = vila moderna, rádio = composto de vigia.
+  if (h.style === 'farmacia') return 'modern_villa';
+  if (h.style === 'bombeiros') return 'steel_hangar';
+  if (h.style === 'igreja') return 'modern_villa';
+  if (h.style === 'radio') return 'watch_compound';
+  if (h.style === 'airfield') return 'steel_hangar'; // nunca usado (o ramo 'airfield' retorna antes), só para não cair no default
   if (h.style === 'cabin') return variantIdx % 3 === 0 ? 'modern_villa' : 'timber_outpost';
   // Villa rotates between sleek modern villas and warm timber-brick outposts for skyline richness
   return variantIdx % 3 === 2 ? 'timber_outpost' : 'modern_villa';
@@ -421,6 +434,50 @@ export function createModularBuilding(
   const group = new THREE.Group();
   const baseY = groundHeightAt(h.x, h.z, mapId);
   group.position.set(h.x, baseY, h.z);
+
+  // BASE AÉREA (2026-12-10, GLB military-airfield.glb, vinish.dev CC BY 4.0):
+  // pátio ABERTO — NÃO é uma casa procedural (sem paredes/telhado). O visual
+  // vem do GLB (pista, 2 hangares, torre de controle, 5 jatos, avião de
+  // carga, abrigos, tanques); enquanto ele carrega (ou se faltar no
+  // GitHub), fica o pátio procedural (laje + pista com faixas), para o
+  // marco não sumir. O GLB entra em escala 0,45, com o topo da laje dele
+  // rente ao pátio (o grupo está em baseY; a laje do GLB tem o topo a
+  // +0,09 local, por isso o filho fica a y -0,09).
+  if (h.style === 'airfield') {
+    const placeholder = new THREE.Group();
+    const slabMat = new THREE.MeshStandardMaterial({
+      color: 0x6b7280, map: textures.concreteFloor, roughness: 0.95, metalness: 0.02,
+    });
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(h.width, 0.12, h.depth), slabMat);
+    slab.receiveShadow = true;
+    placeholder.add(slab);
+    // Pista (faixa escura ao longo de X, no lado norte do pátio — no GLB a
+    // pista fica em z local -76..-44, ou seja, z -34..-20 em escala 0,45).
+    const runwayMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9, metalness: 0.05 });
+    const runway = new THREE.Mesh(new THREE.BoxGeometry(h.width * 0.96, 0.05, 14), runwayMat);
+    runway.position.set(0, 0.07, -27);
+    runway.receiveShadow = true;
+    placeholder.add(runway);
+    // Faixas centrais da pista (tracejado branco).
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 });
+    for (let i = -5; i <= 5; i++) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(4, 0.02, 0.8), dashMat);
+      dash.position.set(i * 7.5, 0.1, -27);
+      placeholder.add(dash);
+    }
+    group.add(placeholder);
+    // GLB de verdade: carrega em segundo plano e entra quando pronto.
+    loadAirfieldGlb().then(() => {
+      if (!group.parent) return; // o mapa já trocou — não anexa no grupo velho
+      const glb = cloneAirfieldGlb();
+      if (!glb) return;
+      glb.scale.setScalar(AIRFIELD_GLB_SCALE);
+      glb.position.y = -0.09;
+      group.add(glb);
+      placeholder.visible = false;
+    });
+    return group;
+  }
 
   const arch = resolveArchetype(h, variantIdx);
   const isCanyon = mapId === 'canyon_rubro';
@@ -1091,6 +1148,39 @@ export function createModularBuilding(
         addBox(group, 0.04, 0.04, 0.44, brushedMetalMat, lx, ry, lz, false, false);
       }
     }
+  }
+
+  // --- 7. Detalhes dos estilos novos (2026-12-09, Kenney City Kit /
+  // KayKit City Builder Bits — procedural, não GLB) ---
+  if (h.style === 'farmacia') {
+    // Cruz verde de farmácia na fachada sul.
+    const crossMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, emissive: 0x166534, emissiveIntensity: 0.5, roughness: 0.5 });
+    addBox(group, 0.9, 0.28, 0.12, crossMat, 0, h.wallHeight - 0.9, hd + wallT * 0.5 + 0.08, false, false);
+    addBox(group, 0.28, 0.9, 0.12, crossMat, 0, h.wallHeight - 0.9, hd + wallT * 0.5 + 0.08, false, false);
+  } else if (h.style === 'bombeiros') {
+    // Portão de garagem vermelho grande na fachada oeste + faixa branca.
+    addBox(group, 0.12, 3.0, 4.6, new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.5, metalness: 0.4 }), -hw - wallT * 0.5 - 0.06, 1.5, 0, false, false);
+    addBox(group, 0.14, 0.3, h.depth + 0.1, new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 }), -hw - wallT * 0.5 - 0.05, h.wallHeight - 0.5, 0, false, false);
+  } else if (h.style === 'igreja') {
+    // Torre sineira + cruz dourada no topo.
+    addBox(group, 2.2, 3.4, 2.2, wallMat, 0, h.wallHeight + 1.7, -hd + 1.4, true, true);
+    addBox(group, 2.5, 0.3, 2.5, roofMat, 0, h.wallHeight + 3.4, -hd + 1.4, true, true);
+    const crossMat = new THREE.MeshStandardMaterial({ color: 0xd4a017, metalness: 0.8, roughness: 0.3 });
+    addBox(group, 0.14, 1.2, 0.14, crossMat, 0, h.wallHeight + 4.1, -hd + 1.4, false, false);
+    addBox(group, 0.7, 0.14, 0.14, crossMat, 0, h.wallHeight + 4.2, -hd + 1.4, false, false);
+  } else if (h.style === 'radio') {
+    // Mastro de rádio alto com travessas e luz vermelha no topo.
+    addBox(group, 0.22, 9, 0.22, darkMetalMat, 0, h.wallHeight + 4.5, 0, false, false);
+    for (const my of [h.wallHeight + 2, h.wallHeight + 5, h.wallHeight + 8]) {
+      addBox(group, 1.6, 0.08, 0.08, darkMetalMat, 0, my, 0, false, false);
+      addBox(group, 0.08, 0.08, 1.6, darkMetalMat, 0, my, 0, false, false);
+    }
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 1.2 })
+    );
+    beacon.position.set(0, h.wallHeight + 9.1, 0);
+    group.add(beacon);
   }
 
   return group;

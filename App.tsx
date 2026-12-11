@@ -40,6 +40,15 @@ import {
   type TeamMode,
 } from './protocol.ts';
 import {
+  PERF_TIERS,
+  clearManualPerfTier,
+  loadManualPerfTier,
+  perfTierForQuality,
+  resolveInitialPerfTier,
+  saveManualPerfTier,
+  type PerfTier,
+} from './perfTiers.ts';
+import {
   LEVEL_BUY_PRICE_DIAMONDS,
   MAX_PASS_LEVEL,
   PASSE_RUPTURA_TIERS,
@@ -207,17 +216,31 @@ export default function App() {
     return saved === 'duo' || saved === 'trio' || saved === 'squad' ? saved : 'solo';
   });
   const [resolutionId, setResolutionId] = useState<MsiResolutionId>('msi_fhd');
-  // Celular fraco detectado (toque + poucos núcleos, pouca memória ou
-  // tela pequena): começa em qualidade 'Leve' para não travar. O jogador
-  // pode subir para Médio/Alto/Ultra no lobby quando quiser.
-  const [quality, setQuality] = useState<GraphicsQuality>(() => {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'medium';
-    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const cores = navigator.hardwareConcurrency || 8;
-    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 8;
-    const small = Math.min(window.innerWidth, window.innerHeight) < 500;
-    return isTouch && (cores <= 4 || mem <= 4 || small) ? 'low' : 'medium';
-  });
+  // Níveis de Desempenho (perfTiers.ts, 2026-12-09): o nível inicial é a
+  // escolha MANUAL salva no navegador, se houver; senão, a detecção
+  // automática (núcleos, RAM, tela, GPU — Adreno 610 do Moto G9 →
+  // Equilibrado). O jogador troca no lobby quando quiser.
+  const [perfInit] = useState(() => resolveInitialPerfTier());
+  const [manualPerfTier, setManualPerfTier] = useState<PerfTier | null>(() =>
+    loadManualPerfTier()
+  );
+  const [quality, setQuality] = useState<GraphicsQuality>(
+    () => PERF_TIERS[perfInit.tier].quality
+  );
+  // Escolha manual no lobby: salva no navegador e prevalece sobre a
+  // detecção na próxima abertura.
+  const handleQualityChange = (q: GraphicsQuality) => {
+    const tier = perfTierForQuality(q);
+    saveManualPerfTier(tier);
+    setManualPerfTier(tier);
+    setQuality(q);
+  };
+  // Volta ao automático: limpa a escolha manual e usa o nível detectado.
+  const handleResetPerfTierAuto = () => {
+    clearManualPerfTier();
+    setManualPerfTier(null);
+    setQuality(PERF_TIERS[perfInit.detected.tier].quality);
+  };
   const [targetFps, setTargetFps] = useState<TargetFps>(240);
   const [autoOptimize, setAutoOptimize] = useState(true);
   const [controlScheme, setControlScheme] = useState<ControlScheme>(() =>
@@ -679,7 +702,17 @@ export default function App() {
           const shirt = SHOP_ITEMS.find((it) => it.id === MASTER_SHIRT_ITEM_ID);
           if (shirt) setAppearance((prev) => ({ ...prev, chestBadge: undefined, ...shirt.patch }));
         }
-      }
+      },
+      // Auto-degrade de nível (perfTiers.ts): o engine avisa quando baixa
+      // o nível sozinho por FPS baixo; o lobby sincroniza SEM salvar como
+      // escolha manual (a manual continua valendo na próxima abertura).
+      (tier) => {
+        setQuality(PERF_TIERS[tier].quality);
+      },
+      // Otimização (2026-12-09): qualidade inicial para o engine decidir
+      // o MSAA na criação do renderer (Leve = sem MSAA). O useEffect roda
+      // uma vez, então é o nível resolvido na abertura que vale aqui.
+      quality
     );
     engineRef.current = engine;
     engine.setPcControls(pcControls);
@@ -1256,7 +1289,10 @@ export default function App() {
             resolutionId={resolutionId}
             setResolutionId={setResolutionId}
             quality={quality}
-            setQuality={setQuality}
+            setQuality={handleQualityChange}
+            detectedPerfTier={perfInit.detected.tier}
+            manualPerfTier={manualPerfTier}
+            onResetPerfTierAuto={handleResetPerfTierAuto}
             targetFps={targetFps}
             setTargetFps={setTargetFps}
             autoOptimize={autoOptimize}
@@ -1354,7 +1390,7 @@ export default function App() {
           resolutionId={resolutionId}
           setResolutionId={setResolutionId}
           quality={quality}
-          setQuality={setQuality}
+          setQuality={handleQualityChange}
           targetFps={targetFps}
           setTargetFps={setTargetFps}
           autoOptimize={autoOptimize}

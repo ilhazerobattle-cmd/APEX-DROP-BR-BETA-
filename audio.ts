@@ -1,9 +1,25 @@
 import type { WeaponId, WeatherType } from './protocol.ts';
 import type { FootstepSurface } from './worldData.ts';
 
+// Sons de tiro realistas (2026-12-09): gravações reais de armas de fogo,
+// CC0 1.0, do repositório efoltyn/gta6 no GitHub
+// (assets/audio/guns/, originais da FreeFirearmsSFXLibrary de buddingmonkey).
+// Um arquivo por arma do jogo + um tiro distante abafado para tiros longe.
+const GUNSHOT_FILES: Record<WeaponId, string> = {
+  p18c: '/audio/pistol.m4a', // Walther PPQ 9mm
+  m416: '/audio/rifle.m4a', // AR-15 5.56
+  akm: '/audio/ak47.m4a', // AK-47 7.62x39
+  vector: '/audio/smg.m4a', // Carl Gustav M45 9mm
+  spas12: '/audio/shotgun.m4a', // Mossberg 12ga
+  awm: '/audio/sniper.m4a', // Mosin-Nagant 7.62x54R
+};
+const GUNSHOT_DISTANT_FILE = '/audio/distant.m4a'; // tiro longe, abafado
+
 class TacticalAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private gunshotBuffers = new Map<string, AudioBuffer>();
+  private gunshotLoading: Promise<void> | null = null;
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private heliOsc: OscillatorNode | null = null;
@@ -30,6 +46,35 @@ class TacticalAudio {
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+    // Carrega os tiros gravados em segundo plano (não trava o jogo);
+    // se falhar, playGunshot usa o som sintetizado antigo.
+    void this.preloadGunshots();
+  }
+
+  // Baixa e decodifica os 7 tiros gravados (um por arma + distante).
+  // Roda uma só vez; erros são ignorados (fallback sintetizado).
+  private preloadGunshots(): Promise<void> {
+    if (this.gunshotLoading) return this.gunshotLoading;
+    if (!this.ctx) return Promise.resolve();
+    const ctx = this.ctx;
+    this.gunshotLoading = (async () => {
+      const files = [...new Set([...Object.values(GUNSHOT_FILES), GUNSHOT_DISTANT_FILE])];
+      await Promise.all(
+        files.map(async (url) => {
+          if (this.gunshotBuffers.has(url)) return;
+          try {
+            const res = await fetch(url, { cache: 'force-cache' });
+            if (!res.ok) return;
+            const data = await res.arrayBuffer();
+            const buf = await ctx.decodeAudioData(data);
+            this.gunshotBuffers.set(url, buf);
+          } catch {
+            // Sem tiro gravado para este arquivo: fallback sintetizado.
+          }
+        })
+      );
+    })();
+    return this.gunshotLoading;
   }
 
   public setMuted(m: boolean): void {
@@ -57,7 +102,36 @@ class TacticalAudio {
     return this.muted;
   }
 
+  // Tiro realista: toca a gravação da arma (ou o tiro distante abafado
+  // quando o atirador está longe). Se a gravação ainda não carregou ou
+  // falhou, cai no som sintetizado antigo (playGunshotSynth).
   public playGunshot(weaponId: WeaponId, distance = 0): void {
+    if (this.muted || !this.ctx) return;
+    const url = distance > 40 ? GUNSHOT_DISTANT_FILE : GUNSHOT_FILES[weaponId];
+    const buffer = this.gunshotBuffers.get(url);
+    if (!buffer) {
+      void this.preloadGunshots();
+      this.playGunshotSynth(weaponId, distance);
+      return;
+    }
+    const atten = Math.max(0.04, 1 - distance / 130);
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    // Pequena variação de tom a cada tiro, para não soar repetido.
+    src.playbackRate.value = 0.97 + Math.random() * 0.06;
+    const gain = this.ctx.createGain();
+    const vol =
+      (distance > 40 ? 0.55 : weaponId === 'awm' ? 0.95 : 0.85) * atten;
+    gain.gain.setValueAtTime(vol, now);
+    src.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+  }
+
+  // Som de tiro sintetizado antigo (WebAudio): fallback quando a gravação
+  // ainda não carregou ou o arquivo não está disponível.
+  private playGunshotSynth(weaponId: WeaponId, distance = 0): void {
     if (this.muted || !this.ctx) return;
     const atten = Math.max(0.04, 1 - distance / 130);
     const now = this.ctx.currentTime;

@@ -3,12 +3,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   DEFAULT_APPEARANCE,
+  SCOPES,
   VEHICLE_SPECS,
   WEAPONS,
   type BarricadeSkinId,
   type BarricadeState,
   type CallType,
   type CharacterAppearance,
+  type CharacterGlbId,
   type LootItemState,
   type ScopeId,
   type VehicleType,
@@ -34,14 +36,24 @@ export interface HelicopterRig {
 }
 
 // Avião de verdade (substitui o helicóptero reaproveitado como avião).
-// O modelo GLB é um avião comercial do arquivo Poly by Google (CC BY 3.0,
-// via repositório RR0/UfoAtHome no GitHub); sem ele, usa um avião
-// procedural bem melhor que o helicóptero (fuselagem, asas, cauda, motores).
+// O modelo GLB é o "Red Passenger Airliner" do mint.gg (CC0 1.0 — uso livre,
+// sem atribuição; https://mint.gg/free-3d-models/red-passenger-airliner);
+// sem ele, usa um avião procedural (fuselagem, asas, cauda, motores).
+// Nos dois casos o avião tem RAMPA TRASEIRA ABERTA (estilo cargueiro /
+// Blood Strike) com a pintura APEX DROP BR, e os personagens ficam em fila
+// na rampa durante a fase 'plane'.
+export interface AirplaneRamp {
+  tailZ: number; // z local da traseira (onde a rampa começa)
+  topY: number; // y local do piso da rampa na traseira
+  endZ: number; // z local da ponta da rampa (atrás da cauda)
+  endY: number; // y local do piso da rampa na ponta
+}
 export interface AirplaneRig {
   group: THREE.Group;
   body: THREE.Group;
   beacon: THREE.Mesh;
   glb?: boolean;
+  ramp: AirplaneRamp;
 }
 
 export interface AirdropRig {
@@ -85,7 +97,7 @@ export interface CharacterRig {
   lastLabelKey?: string;
   currentWeaponId: WeaponId;
   currentFinish: WeaponFinish;
-  currentScope?: ScopeId | null;
+  currentScopeId: ScopeId; // mira equipada na arma do boneco
   pose: 'combat' | 'lobby';
   walkPhase: number;
   lastStepPhase: number;
@@ -114,19 +126,45 @@ export interface CharacterRig {
     handR: THREE.Bone;
   };
   glbBlend?: { crouch: number; aim: number; air: number; slide: number; swim: number; para: number };
+  /** 'kaykit' = esqueleto KayKit (Rogue/Bárbaro/Mago); 'human' = rig
+   *  MakeHuman (humano realista); 'vinish' = rig vinish.dev (17 ossos,
+   *  Paraquedista/Médica — os sinais dos offsets de pose mudam). */
+  glbKind?: 'kaykit' | 'human' | 'vinish';
+  /** Mira procedural do humano (0..1): o humano não tem clip de mira. */
+  glbHumanAim?: number;
+  /** Posição de repouso do quadril (local, espaço do pai) — base do
+   *  abaixamento de agachar e do reset anti-acúmulo (ver abaixo). */
+  glbHipsBase?: THREE.Vector3;
+  /** Direção "para cima" do quadril no espaço do pai (normalizada da
+   *  posição de repouso): (0,1,0) no KayKit e no vinish, (0,0,1) no
+   *  humano (o Root do MakeHuman gira -90° em X, então a altura fica
+   *  no Z local). */
+  glbHipsUp?: THREE.Vector3;
+  /** Quaternions locais de repouso dos ossos que recebem offsets
+   *  procedurais. Os clips do vsim (humano sem as animações Mixamo)
+   *  são esparsos (2 keyframes) e o mixer nem sempre reescreve o osso
+   *  — sem o reset, os offsets acumulam a cada frame (quadril afunda,
+   *  braços sobem). O repouso é restaurado antes do mixer.update.
+   *  O vinish também precisa do reset: o clip Idle não anima os
+   *  joelhos (LowerLeg_L/R) — sem ele, o agachar acumula no joelho. */
+  glbRestQuat?: Record<string, THREE.Quaternion>;
 }
 
 export function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry) {
-      mesh.geometry.dispose();
+      // Geometria compartilhada (cache abaixo): vive a sessão inteira e
+      // NÃO pode ser descartada quando um loot/personagem sai de cena.
+      if (!mesh.geometry.userData.shared) mesh.geometry.dispose();
     }
     const mat = mesh.material;
     if (Array.isArray(mat)) {
-      mat.forEach((m) => m.dispose());
+      mat.forEach((m) => {
+        if (!m.userData.shared) m.dispose();
+      });
     } else if (mat) {
-      mat.dispose();
+      if (!mat.userData.shared) mat.dispose();
     }
     const sprite = obj as THREE.Sprite;
     if (sprite.isSprite && sprite.material) {
@@ -134,6 +172,39 @@ export function disposeObject3D(root: THREE.Object3D): void {
       sprite.material.dispose();
     }
   });
+}
+
+// ============================================================================
+// Cache de geometrias/materiais compartilhados (otimização 2026-12-09)
+// ----------------------------------------------------------------------------
+// Loot (até 73 itens) e armas (1 por personagem + loot) criavam uma
+// geometria e um material NOVOS por peça — centenas de buffers idênticos
+// na GPU. Agora peças idênticas compartilham a mesma geometria/material.
+// Geometria/material compartilhado é só leitura (nunca sofre mutação por
+// instância), e disposeObject3D pula tudo marcado com userData.shared.
+// ============================================================================
+
+const _sharedGeoCache = new Map<string, THREE.BufferGeometry>();
+const _sharedMatCache = new Map<string, THREE.Material>();
+
+function sharedGeo<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+  let geo = _sharedGeoCache.get(key) as T | undefined;
+  if (!geo) {
+    geo = make();
+    geo.userData.shared = true;
+    _sharedGeoCache.set(key, geo);
+  }
+  return geo;
+}
+
+function sharedMat<T extends THREE.Material>(key: string, make: () => T): T {
+  let mat = _sharedMatCache.get(key) as T | undefined;
+  if (!mat) {
+    mat = make();
+    mat.userData.shared = true;
+    _sharedMatCache.set(key, mat);
+  }
+  return mat;
 }
 
 // ============================================================================
@@ -170,49 +241,297 @@ export function disposeObject3D(root: THREE.Object3D): void {
 // ============================================================================
 
 const ROGUE_SCALE = 0.85;
-const ROGUE_WEAPON_SCALE = 1 / ROGUE_SCALE;
 
-interface RogueTemplate {
-  scene: THREE.Group;
-  animations: THREE.AnimationClip[];
+// ============================================================================
+// Modelos 3D de personagem do GitHub (2026-12-09, designs implantados) —
+// KayKit/MakeHuman são CC0 1.0 (domínio público, sem atribuição); os
+// vinish.dev (2026-12-10) são CC BY 4.0 (crédito no rodapé do lobby):
+//  - 'rogue' (personagem dos bots; foi o padrão até 09/12/2026):
+//    Rogue_Hooded.glb, KayKit Character Pack Adventures
+//    (KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0), 3,6 MB,
+//    41 ossos Rig_Medium, ~76 animações, escala 0,85 (~1,91 m).
+//  - 'human' (NOVO — humano REALISTA, pedido do Gilberto 19:05/19:08, NÃO
+//    é cartoon nem bloco/Minecraft): man.glb do vsim
+//    (kunalkushwaha/vsim, packages/assets/library/man.glb), 2,9 MB —
+//    humano realista gerado com MakeHuman / MPFB 2 (makehumancommunity.org,
+//    saída CC0), homem de terno tático preto pintado na textura ("young_
+//    caucasian_male_special_suit"), rosto real com cabelo, 53 ossos,
+//    1,99 m, clips idle/walk/run/wave (o walk é mocap real CMU). NÃO tem
+//    clips de mira/tiro/agachar/pulo — a mira é procedural (ver
+//    updateGlbCharacterPose) e o resto usa os offsets do KayKit com o
+//    sinal da coluna invertido (medido no harness Node). Escala 0,95.
+//  - 'barbarian': Barbarian.glb, mesmo pacote KayKit (CC0), mesmo esqueleto
+//    e 76 animações do Rogue, escala 0,85 (~1,86 m). Chapéu com chifres e
+//    capa mantidos; machados/escudo/caneca escondidos.
+//  - 'mage': Mage.glb, mesmo pacote KayKit (CC0), mesmo esqueleto e 76
+//    animações, escala 0,85 (~1,87 m). Chapéu de mago e capa mantidos;
+//    varinha/cajado/livro escondidos.
+//  - 'paratrooper' (PADRÃO desde 10/12/2026 — escolha do Gilberto na
+//    prévia): "Paratrooper" by vinish.dev
+//    (https://vinish.dev/free-3d-models/soldiers, paratrooper.glb,
+//    CC BY 4.0 — crédito na tela de créditos do jogo), homem 1,83 m,
+//    camuflagem de campo, capacete + óculos, mochila de paraquedas +
+//    reserva no peito, 17 ossos, 15-17 mil triângulos, clips Idle/Walk/
+//    Run (0 NaN nos tracks). Mira/agachar/atirar são procedurais (ver
+//    updateGlbCharacterPose) — o rig vinish tem os quadros locais sem
+//    torção: coluna/pernas/joelhos com o mesmo sinal do KayKit, mas o
+//    braço é INVERTIDO (braço para frente = rotateX(-), medido no
+//    harness Node). Escala 1,0 (~1,85 m no jogo).
+//  - 'medic' (segunda opção, escolha do Gilberto na prévia): "Combat
+//    Medic" by vinish.dev (mesma página/pacote, combat-medic.glb,
+//    CC BY 4.0), mulher 1,67 m, camuflagem de campo, braçadeiras
+//    brancas, capacete, mochila e bolsa médica listrada, mesmo rig
+//    de 17 ossos e mesmos clips Idle/Walk/Run do Paraquedista (0 NaN).
+//    Escala 1,0 (~1,70 m no jogo).
+//  - 'infantry' (terceira opção, enviado pelo Gilberto em 10/12/2026):
+//    "Infantry Soldier" by vinish.dev (mesma página/pacote,
+//    infantry-soldier.glb, CC BY 4.0), homem 1,83 m, uniforme de
+//    infantaria, mesmo rig de 17 ossos e mesmos clips Idle/Walk/Run
+//    (0 NaN). Mira/agachar/atirar são procedurais, igual aos outros
+//    vinish. Escala 1,0 (~1,85 m no jogo).
+//  Todos olham para +Z no modelo (dedos dos pés / cano das armas em +Z) —
+//  por isso o clone gira Math.PI. SE O ARQUIVO FALTAR (404), a falha é
+//  ALTA: console.error + flag isCharacterGlbFailed(id) que o lobby mostra
+//  na tela. Sem o arquivo, o personagem NÃO muda (fallback procedural).
+// ============================================================================
+
+export type CharacterGlbKind = 'kaykit' | 'human' | 'vinish';
+
+interface CharacterGlbDef {
+  file: string;
+  scale: number;
+  kind: CharacterGlbKind;
+  /** Prefixo das partes do modelo para tintura (ex.: 'Rogue_') ou '' (sem tintura). */
+  partPrefix: string;
+  /** Malhas do pacote que devem ser escondidas (armas do pacote). */
+  hideRegex: RegExp;
+  /** Clips do modelo: nome canônico do jogo -> nome do clip no GLB. */
+  clipMap: Record<string, string>;
+  /** Ossos do modelo: nome canônico do jogo -> nome do osso no GLB. */
+  boneMap: Record<string, string>;
 }
 
-let rogueTemplate: RogueTemplate | null = null;
-let rogueLoadPromise: Promise<RogueTemplate | null> | null = null;
-// Verdadeiro quando o rogue-hooded.glb falhou ao carregar (404 ou erro):
-// o lobby mostra um aviso visível em vez de cair no personagem antigo em
-// silêncio (foi assim que o Knight "nunca trocou" para o Gilberto).
-let rogueLoadFailed = false;
+const KAYKIT_BONES: Record<string, string> = {
+  hips: 'hips', spine: 'spine', head: 'head',
+  armL: 'upperarml', armR: 'upperarmr',
+  legL: 'upperlegl', legR: 'upperlegr',
+  kneeL: 'lowerlegl', kneeR: 'lowerlegr',
+  handL: 'handl', handR: 'handr',
+  footL: 'foot.l', footR: 'foot.r', chest: 'chest',
+};
 
+const KAYKIT_CLIPS: Record<string, string> = {
+  Idle: 'Idle', Walking_A: 'Walking_A', Running_A: 'Running_A',
+  '1H_Ranged_Aiming': '1H_Ranged_Aiming', '1H_Ranged_Shooting': '1H_Ranged_Shooting',
+  Jump_Start: 'Jump_Start', Jump_Full_Short: 'Jump_Full_Short',
+  Dodge_Forward: 'Dodge_Forward', Cheer: 'Cheer',
+};
+
+// Rig vinish.dev (17 ossos, quadros locais sem torção): os nomes são os
+// do próprio modelo (Hips/Spine/Chest/...). Só há Idle/Walk/Run —
+// mirar/atirar/agachar/pular/morrer são procedurais (ver
+// updateGlbCharacterPose). Cheer não existe no modelo e cai para Idle.
+const VINISH_BONES: Record<string, string> = {
+  hips: 'Hips', spine: 'Spine', head: 'Head',
+  armL: 'UpperArm_L', armR: 'UpperArm_R',
+  legL: 'UpperLeg_L', legR: 'UpperLeg_R',
+  kneeL: 'LowerLeg_L', kneeR: 'LowerLeg_R',
+  handL: 'Hand_L', handR: 'Hand_R',
+  footL: 'Foot_L', footR: 'Foot_R', chest: 'Chest',
+};
+
+const VINISH_CLIPS: Record<string, string> = {
+  Idle: 'Idle', Walking_A: 'Walk', Running_A: 'Run', Cheer: 'Idle',
+};
+
+const CHARACTER_GLB_DEFS: Record<CharacterGlbId, CharacterGlbDef> = {
+  paratrooper: {
+    file: '/char-paratrooper.glb', scale: 1.0, kind: 'vinish',
+    partPrefix: '', hideRegex: /(?!)/,
+    clipMap: VINISH_CLIPS, boneMap: VINISH_BONES,
+  },
+  medic: {
+    file: '/char-medic.glb', scale: 1.0, kind: 'vinish',
+    partPrefix: '', hideRegex: /(?!)/,
+    clipMap: VINISH_CLIPS, boneMap: VINISH_BONES,
+  },
+  infantry: {
+    file: '/char-infantry.glb', scale: 1.0, kind: 'vinish',
+    partPrefix: '', hideRegex: /(?!)/,
+    clipMap: VINISH_CLIPS, boneMap: VINISH_BONES,
+  },
+  rogue: {
+    file: '/rogue-hooded.glb', scale: ROGUE_SCALE, kind: 'kaykit',
+    partPrefix: 'Rogue_', hideRegex: /sword|shield|crossbow|knife|throwable/,
+    clipMap: KAYKIT_CLIPS, boneMap: KAYKIT_BONES,
+  },
+  barbarian: {
+    file: '/char-barbarian.glb', scale: 0.85, kind: 'kaykit',
+    partPrefix: '', hideRegex: /axe|shield|mug/,
+    clipMap: KAYKIT_CLIPS, boneMap: KAYKIT_BONES,
+  },
+  mage: {
+    file: '/char-mage.glb', scale: 0.85, kind: 'kaykit',
+    partPrefix: '', hideRegex: /wand|staff|spellbook/,
+    clipMap: KAYKIT_CLIPS, boneMap: KAYKIT_BONES,
+  },
+  human: {
+    file: '/char-human.glb', scale: 0.95, kind: 'human',
+    partPrefix: '', hideRegex: /(?!)/,
+    clipMap: { Idle: 'idle', Walking_A: 'walk', Running_A: 'run', Cheer: 'wave' },
+    boneMap: {
+      hips: 'pelvis', spine: 'spine_01', head: 'head',
+      armL: 'upperarm_l', armR: 'upperarm_r',
+      legL: 'thigh_l', legR: 'thigh_r',
+      kneeL: 'calf_l', kneeR: 'calf_r',
+      handL: 'hand_l', handR: 'hand_r',
+      footL: 'foot_l', footR: 'foot_r', chest: 'spine_02',
+    },
+  },
+};
+
+export interface CharacterTemplate {
+  scene: THREE.Group;
+  animations: THREE.AnimationClip[];
+  def: CharacterGlbDef;
+}
+
+const characterTemplates = new Map<CharacterGlbId, CharacterTemplate>();
+const characterLoadPromises = new Map<CharacterGlbId, Promise<CharacterTemplate | null>>();
+const characterLoadFailed = new Set<CharacterGlbId>();
+
+export function isCharacterGlbReady(id: CharacterGlbId): boolean {
+  return characterTemplates.has(id);
+}
+
+export function isCharacterGlbFailed(id: CharacterGlbId): boolean {
+  return characterLoadFailed.has(id);
+}
+
+/** Arquivo GLB de um personagem (para a mensagem de erro do lobby). */
+export function characterGlbFile(id: CharacterGlbId): string {
+  return CHARACTER_GLB_DEFS[id].file;
+}
+
+export function loadCharacterGlb(id: CharacterGlbId): Promise<CharacterTemplate | null> {
+  const cached = characterTemplates.get(id);
+  if (cached) return Promise.resolve(cached);
+  const pending = characterLoadPromises.get(id);
+  if (pending) return pending;
+  const def = CHARACTER_GLB_DEFS[id];
+  const p = new GLTFLoader()
+    .loadAsync(def.file)
+    .then((g) => {
+      const tpl: CharacterTemplate = { scene: g.scene, animations: g.animations, def };
+      characterTemplates.set(id, tpl);
+      characterLoadFailed.delete(id);
+      return tpl;
+    })
+    .catch((err) => {
+      characterLoadFailed.add(id);
+      console.error(
+        `[Apex] ${def.file} NÃO carregou — o personagem NÃO vai aparecer! Suba public${def.file} no GitHub e faça Manual Deploy. O jogo segue com o personagem procedural antigo.`,
+        err
+      );
+      characterLoadPromises.delete(id);
+      return null;
+    });
+  characterLoadPromises.set(id, p);
+  return p;
+}
+
+// Compatibilidade (engine/lobby usam estes nomes para o Rogue):
 export function isRogueGlbReady(): boolean {
-  return rogueTemplate !== null || kenneyReady;
+  return isCharacterGlbReady('rogue');
 }
 
 export function isRogueGlbFailed(): boolean {
-  return rogueLoadFailed;
+  return isCharacterGlbFailed('rogue');
 }
 
-export function loadRogueGlb(): Promise<RogueTemplate | null> {
-  if (rogueTemplate) return Promise.resolve(rogueTemplate);
-  if (!rogueLoadPromise) {
-    rogueLoadPromise = new GLTFLoader()
-      .loadAsync('/rogue-hooded.glb')
-      .then((g) => {
-        rogueTemplate = { scene: g.scene, animations: g.animations };
-        rogueLoadFailed = false;
-        return rogueTemplate;
-      })
-      .catch((err) => {
-        rogueLoadFailed = true;
-        console.error(
-          '[Apex] rogue-hooded.glb NÃO carregou — o personagem novo NÃO vai aparecer! Suba public/rogue-hooded.glb no GitHub e faça Manual Deploy. O jogo segue com o personagem procedural antigo.',
-          err
-        );
-        rogueLoadPromise = null;
-        return null;
-      });
+export function loadRogueGlb(): Promise<CharacterTemplate | null> {
+  return loadCharacterGlb('rogue');
+}
+
+// --- Animações realistas do humano (2026-12-09) ---
+// Mixamo (Adobe) — dataset tanish434/Mixamo-Animations-Characters
+// (Hugging Face, espelho da biblioteca Mixamo), clips retargetados para
+// o rig MakeHuman do char-human.glb (ver retarget-mixamo.mjs, fora do
+// jogo) e exportados em public/char-human-anims.glb (10 clips, ~1,4 MB):
+// rifle_idle, aim, shoot, reload, crouch_idle, crouch_walk, jump, fall,
+// death, dodge. Licença: termos do Mixamo (grátis para uso em jogos,
+// NÃO é CC0). Sem este arquivo o humano fica só com idle/walk/run/wave
+// do vsim e a mira/agachar ficam procedurais (fallback, não trava o jogo).
+const HUMAN_ANIMS_FILE = '/char-human-anims.glb';
+let humanAnimsClips: THREE.AnimationClip[] | null = null;
+let humanAnimsPromise: Promise<THREE.AnimationClip[] | null> | null = null;
+const humanAnimsFailed = new Set<string>();
+const humanRigsWaiting = new Set<CharacterRig>();
+
+export function isHumanAnimsReady(): boolean {
+  return !!humanAnimsClips;
+}
+
+export function isHumanAnimsFailed(): boolean {
+  return humanAnimsFailed.has(HUMAN_ANIMS_FILE);
+}
+
+export function loadHumanAnims(): Promise<THREE.AnimationClip[] | null> {
+  if (humanAnimsClips) return Promise.resolve(humanAnimsClips);
+  if (humanAnimsPromise) return humanAnimsPromise;
+  const p = new GLTFLoader()
+    .loadAsync(HUMAN_ANIMS_FILE)
+    .then((g) => {
+      humanAnimsClips = g.animations;
+      for (const rig of humanRigsWaiting) attachHumanAnimsToRig(rig);
+      humanRigsWaiting.clear();
+      return humanAnimsClips;
+    })
+    .catch((err) => {
+      humanAnimsFailed.add(HUMAN_ANIMS_FILE);
+      console.error(
+        `[Apex] ${HUMAN_ANIMS_FILE} NÃO carregou — o humano fica só com idle/walk/run/wave do vsim (mira/agachar procedurais). Suba public${HUMAN_ANIMS_FILE} no GitHub e faça Manual Deploy.`,
+        err
+      );
+      humanAnimsPromise = null;
+      return null;
+    });
+  humanAnimsPromise = p;
+  return p;
+}
+
+/** Nome canônico do jogo -> clip retargetado no char-human-anims.glb.
+ *  Idle vira rifle_idle (segurando o fuzil, como num shooter); walk/run
+ *  continuam do vsim (não foram retargetados). */
+const HUMAN_ANIMS_CLIPS: Record<string, string> = {
+  Idle: 'rifle_idle',
+  '1H_Ranged_Aiming': 'aim',
+  '1H_Ranged_Shooting': 'shoot',
+  Reload: 'reload',
+  Crouch_Idle: 'crouch_idle',
+  Crouch_Walk: 'crouch_walk',
+  Jump_Start: 'jump',
+  Jump_Full_Short: 'fall',
+  Dodge_Forward: 'dodge',
+  Cheer: 'wave',
+  Death: 'death',
+};
+/** Clips que tocam 1x (não em loop). */
+const HUMAN_ANIMS_ONCE = new Set(['Reload', 'Jump_Start', 'Dodge_Forward', 'Death']);
+
+/** Acopla os clips retargetados a um rig humano já criado (o mixer é o
+ *  do próprio rig). Chamado quando o char-human-anims.glb carrega. */
+export function attachHumanAnimsToRig(rig: CharacterRig): boolean {
+  if (!rig.glbMixer || !rig.glbActions || !humanAnimsClips) return false;
+  for (const [canonical, clipName] of Object.entries(HUMAN_ANIMS_CLIPS)) {
+    const clip = THREE.AnimationClip.findByName(humanAnimsClips, clipName);
+    if (!clip) continue;
+    const action = rig.glbMixer.clipAction(clip);
+    if (HUMAN_ANIMS_ONCE.has(canonical)) action.setLoop(THREE.LoopOnce, 1);
+    if (canonical === 'Death') action.clampWhenFinished = true;
+    rig.glbActions[canonical] = action;
   }
-  return rogueLoadPromise;
+  return true;
 }
 
 // Emblema de paraquedas verde/branco (arte própria, desenhada por código)
@@ -606,193 +925,59 @@ function makeMestreParachuteTexture(): THREE.CanvasTexture {
 }
 
 
-function rogueBoneOf(root: THREE.Object3D, name: string): THREE.Bone | null {
+function glbBoneOf(root: THREE.Object3D, name: string): THREE.Bone | null {
   return (root.getObjectByName(name) as THREE.Bone | undefined) || null;
 }
 
 /**
- * Acopla o Rogue GLB a um rig procedural já criado: esconde as malhas do
- * corpo procedural (os pivôs continuam animando, escondidos), clona o GLB,
- * esconde as armas do pacote (adagas/bestas/arremessáveis) e prende a arma do jogo na
- * mão direita do esqueleto. Retorna false se o template ainda não carregou
- * (o jogo segue procedural).
+ * Acopla o GLB do personagem escolhido a um rig procedural já criado:
+ * esconde as malhas do corpo procedural (os pivôs continuam animando,
+ * escondidos), clona o GLB, esconde as armas do pacote e prende a arma do
+ * jogo na mão direita do esqueleto. O modelo vem de
+ * appearanceInput.characterGlb ('paratrooper' padrão desde 10/12/2026;
+ * 'medic' = Médica de Combate vinish; 'human' = humano realista
+ * MakeHuman; 'barbarian'/'mage' = KayKit). Retorna false se o template
+ * ainda não carregou (o jogo segue procedural).
  */
-// ---------------------------------------------------------------------------
-// Personagens Kenney (CC0): masculino (character-medium) e feminino
-// (character-feminine), com skin de roupa em PNG e animações em arquivos
-// separados (mesmo esqueleto, nomes de ossos iguais). Pasta: public/kenney/.
-const KENNEY_SCALE = 0.6; // os modelos vêm em ~3,7 unidades de altura
-const KENNEY_ANIM_KEYS = ['idle', 'walk', 'run', 'jump', 'crouch', 'shoot'] as const;
-// Nome de clipe que o jogo usa -> animação da Kenney
-const KENNEY_CLIP_MAP: Record<string, (typeof KENNEY_ANIM_KEYS)[number]> = {
-  Idle: 'idle',
-  Walking_A: 'walk',
-  Running_A: 'run',
-  Jump_Start: 'jump',
-  Jump_Full_Short: 'jump',
-  Dodge_Forward: 'crouch',
-  '1H_Ranged_Shooting': 'shoot',
-  '1H_Ranged_Aiming': 'idle',
-};
-interface KenneyTemplate { scene: THREE.Group; }
-const kenneyTemplates: Partial<Record<'male' | 'female', KenneyTemplate>> = {};
-const kenneyClips: Partial<Record<(typeof KENNEY_ANIM_KEYS)[number], THREE.AnimationClip>> = {};
-let kenneyReady = false;
-let kenneyLoadPromise: Promise<void> | null = null;
-
-export function isKenneyReady(): boolean {
-  return kenneyReady;
-}
-
-export function loadKenneyCharacters(): Promise<void> {
-  if (!kenneyLoadPromise) {
-    kenneyLoadPromise = (async () => {
-      const loader = new GLTFLoader();
-      const texLoader = new THREE.TextureLoader();
-      for (const key of KENNEY_ANIM_KEYS) {
-        const g = await loader.loadAsync(`/kenney/anim-${key}.glb`);
-        const clip = g.animations.find((a) => !/targeting/i.test(a.name)) ?? g.animations[0];
-        if (clip) kenneyClips[key] = clip;
-      }
-      const files: Record<'male' | 'female', { model: string; skin: string }> = {
-        male: { model: '/kenney/character-medium.glb', skin: '/kenney/skin-male.png' },
-        female: { model: '/kenney/character-feminine.glb', skin: '/kenney/skin-female.png' },
-      };
-      for (const sex of ['male', 'female'] as const) {
-        const g = await loader.loadAsync(files[sex].model);
-        const tex = await texLoader.loadAsync(files[sex].skin);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.flipY = false;
-        g.scene.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const m of mats) {
-            const sm = m as THREE.MeshStandardMaterial;
-            sm.map = tex;
-            sm.needsUpdate = true;
-          }
-        });
-        kenneyTemplates[sex] = { scene: g.scene };
-      }
-      kenneyReady = true;
-    })().catch((err) => {
-      console.warn('[Apex] personagens Kenney não carregaram — personagem atual mantido', err);
-      kenneyLoadPromise = null;
-    });
-  }
-  return kenneyLoadPromise;
-}
-
-/** Acopla o personagem Kenney ao rig procedural (mesmo formato do Rogue GLB). */
-function attachKenneyGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterAppearance>): boolean {
-  const sex: 'male' | 'female' = appearanceInput?.characterSex === 'female' ? 'female' : 'male';
-  const tpl = kenneyTemplates[sex];
+export function attachCharacterGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterAppearance>): boolean {
+  const id: CharacterGlbId = appearanceInput?.characterGlb ?? 'rogue';
+  const tpl = characterTemplates.get(id);
   if (!tpl || rig.glb) return false;
+  const def = tpl.def;
+  const weaponScale = 1 / def.scale;
+  // Personagem Mestre (Passe Ruptura nível 30): só o Rogue tem o visual
+  // Mestre (ceifador de capuz) — os outros personagens ficam com o visual
+  // próprio do modelo.
+  const isMestre = id === 'rogue' && appearanceInput?.outfitTheme === 'mestre';
   const clone = SkeletonUtils.clone(tpl.scene) as THREE.Group;
   clone.userData.glbClone = true;
-  clone.scale.setScalar(KENNEY_SCALE);
-  clone.rotation.y = Math.PI; // Kenney olha para +Z; o jogo espera -Z
-  clone.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-    }
-  });
-  const b = {
-    hips: rogueBoneOf(clone, 'Hips'),
-    spine: rogueBoneOf(clone, 'Spine'),
-    head: rogueBoneOf(clone, 'Head'),
-    armL: rogueBoneOf(clone, 'LeftArm'),
-    armR: rogueBoneOf(clone, 'RightArm'),
-    legL: rogueBoneOf(clone, 'LeftUpLeg'),
-    legR: rogueBoneOf(clone, 'RightUpLeg'),
-    kneeL: rogueBoneOf(clone, 'LeftLeg'),
-    kneeR: rogueBoneOf(clone, 'RightLeg'),
-    handL: rogueBoneOf(clone, 'LeftHand'),
-    handR: rogueBoneOf(clone, 'RightHand'),
-  };
-  const bonesOk = Object.values(b).every((x) => x !== null);
-  if (!bonesOk) {
-    console.warn('[Apex] personagem Kenney sem os ossos esperados — personagem atual mantido');
-    return false;
-  }
-  const bones = b as { [K in keyof typeof b]: THREE.Bone };
-
-  // Esconde o corpo procedural (pivôs, arma, paraquedas, gelo e nome ficam).
-  for (const part of [rig.torso, rig.legL, rig.legR]) {
-    part.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh && !isInside(o, rig.weaponAnchor) && !isInside(o, rig.geloProp)) {
-        mesh.visible = false;
-      }
-    });
-  }
-
-  // Arma na mão direita do esqueleto, compensando a escala do clone.
-  rig.weaponAnchor.removeFromParent();
-  bones.handR.add(rig.weaponAnchor);
-  rig.weaponAnchor.position.set(0, 0, 0);
-  rig.weaponAnchor.scale.setScalar(1 / KENNEY_SCALE);
-  rig.group.add(clone);
-
-  const mixer = new THREE.AnimationMixer(clone);
-  const actions: Record<string, THREE.AnimationAction> = {};
-  for (const [clipName, key] of Object.entries(KENNEY_CLIP_MAP)) {
-    const clip = kenneyClips[key];
-    if (clip) actions[clipName] = mixer.clipAction(clip);
-  }
-  actions.Idle?.play();
-
-  rig.glb = true;
-  rig.glbClone = clone;
-  rig.glbMixer = mixer;
-  rig.glbActions = actions;
-  rig.glbCurrentClip = 'Idle';
-  rig.glbBones = bones;
-  rig.glbBlend = { crouch: 0, aim: 0, air: 0, slide: 0, swim: 0, para: 0 };
-  return true;
-}
-
-export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterAppearance>): boolean {
-  // Temporário: o Rogue GLB está invisível no lobby; volta ao operador procedural normal.
-  return false;
-  if (rig.glb) return false;
-  // Personagem Kenney (masculino/feminino) tem prioridade quando carregado.
-  if (kenneyReady) return attachKenneyGlb(rig, appearanceInput);
-  if (!rogueTemplate) return false;
-  // Personagem Mestre (Passe Ruptura nível 30): ceifador de capuz
-  // preto/vermelho com caveira, olhos vermelhos brilhantes e coroa.
-  const isMestre = appearanceInput?.outfitTheme === 'mestre';
-  const clone = SkeletonUtils.clone(rogueTemplate.scene) as THREE.Group;
-  clone.userData.glbClone = true;
-  clone.scale.setScalar(ROGUE_SCALE);
-  // O Rogue olha para +Z no modelo; o jogo espera -Z para frente.
+  clone.scale.setScalar(def.scale);
+  // Todos os modelos olham para +Z; o jogo espera -Z para frente.
   clone.rotation.y = Math.PI;
 
-  // Esconde as armas do pacote (adagas, bestas, arremessáveis — ficam o
-  // capuz e a capa do Rogue) e tinge o traje de preto, como o operador da
-  // referência: moletom/capa escuros, calça escura. A textura original é
-  // mantida por baixo (só escurecida) e o material é clonado por parte.
+  // Esconde as armas do pacote e (só no Rogue) tinge o traje de preto,
+  // como o operador da referência: moletom/capa escuros, calça escura.
+  // Bárbaro/Mago/Humano mantêm as cores/textura originais do modelo.
   clone.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) {
       const n = mesh.name.toLowerCase();
-      if (/sword|shield|crossbow|knife|throwable/.test(n)) {
+      if (def.hideRegex.test(n)) {
         mesh.visible = false;
       }
       if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
       }
+      if (!def.partPrefix) return;
       // Nome da parte: sobe nos pais até achar Rogue_Body / Rogue_Cape /
       // Rogue_Leg* / Rogue_Arm* / Rogue_Head_Hooded.
       let part = '';
       let cur: THREE.Object3D | null = o;
+      const partRe = new RegExp('^' + def.partPrefix);
       while (cur) {
-        if (/^(Rogue_|RogueHooded_)/.test(cur.name)) {
-          part = cur.name.replace(/^RogueHooded_/, 'Rogue_').replace(/^Rogue_Head$/, 'Rogue_Head_Hooded');
+        if (partRe.test(cur.name)) {
+          part = cur.name;
           break;
         }
         cur = cur.parent;
@@ -823,24 +1008,24 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
   });
 
   const bones = {
-    hips: rogueBoneOf(clone, 'hips'),
-    spine: rogueBoneOf(clone, 'spine'),
-    head: rogueBoneOf(clone, 'head'),
-    armL: rogueBoneOf(clone, 'upperarml'),
-    armR: rogueBoneOf(clone, 'upperarmr'),
-    legL: rogueBoneOf(clone, 'upperlegl'),
-    legR: rogueBoneOf(clone, 'upperlegr'),
-    kneeL: rogueBoneOf(clone, 'lowerlegl'),
-    kneeR: rogueBoneOf(clone, 'lowerlegr'),
-    handL: rogueBoneOf(clone, 'handl'),
-    handR: rogueBoneOf(clone, 'handr'),
-    footL: rogueBoneOf(clone, 'foot.l'),
-    footR: rogueBoneOf(clone, 'foot.r'),
-    chest: rogueBoneOf(clone, 'chest'),
+    hips: glbBoneOf(clone, def.boneMap.hips),
+    spine: glbBoneOf(clone, def.boneMap.spine),
+    head: glbBoneOf(clone, def.boneMap.head),
+    armL: glbBoneOf(clone, def.boneMap.armL),
+    armR: glbBoneOf(clone, def.boneMap.armR),
+    legL: glbBoneOf(clone, def.boneMap.legL),
+    legR: glbBoneOf(clone, def.boneMap.legR),
+    kneeL: glbBoneOf(clone, def.boneMap.kneeL),
+    kneeR: glbBoneOf(clone, def.boneMap.kneeR),
+    handL: glbBoneOf(clone, def.boneMap.handL),
+    handR: glbBoneOf(clone, def.boneMap.handR),
+    footL: glbBoneOf(clone, def.boneMap.footL),
+    footR: glbBoneOf(clone, def.boneMap.footR),
+    chest: glbBoneOf(clone, def.boneMap.chest),
   };
   const coreBones = [bones.hips, bones.spine, bones.head, bones.armL, bones.armR, bones.legL, bones.legR, bones.kneeL, bones.kneeR, bones.handL, bones.handR];
   if (coreBones.some((b) => !b)) {
-    console.warn('[Apex] rogue-hooded.glb sem os ossos esperados — personagem procedural mantido');
+    console.warn(`[Apex] ${def.file} sem os ossos esperados — personagem procedural mantido`);
     return false;
   }
   // Checado acima: todos os ossos existem.
@@ -856,14 +1041,14 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
     });
   }
 
-  // Arma na mão direita do esqueleto. O clone tem escala 0,85, por isso o
-  // anchor ganha escala 1/0,85 para a arma (construída em metros) voltar ao
-  // tamanho certo. A orientação é calculada a partir da orientação da mão
-  // em repouso, então a arma segue a mão em qualquer pose.
+  // Arma na mão direita do esqueleto. O clone tem escala def.scale, por
+  // isso o anchor ganha escala 1/def.scale para a arma (construída em
+  // metros) voltar ao tamanho certo. A orientação é calculada a partir da
+  // orientação da mão em repouso, então a arma segue a mão em qualquer pose.
   rig.weaponAnchor.removeFromParent();
   b.handR.add(rig.weaponAnchor);
   rig.weaponAnchor.position.set(0, 0, 0);
-  rig.weaponAnchor.scale.setScalar(ROGUE_WEAPON_SCALE);
+  rig.weaponAnchor.scale.setScalar(weaponScale);
   rig.group.add(clone);
 
   // Acessórios do operador da referência (2026-12-09): boné preto de
@@ -872,7 +1057,9 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
   // Mestre (Passe nível 30): caveira com olhos vermelhos brilhantes,
   // coroa vermelha no capuz, emblema APEX DROP BR no peito e botas
   // pretas com sola vermelha — como a referência do Gilberto.
-  if (isMestre) {
+  // SÓ no Rogue: Bárbaro/Mago têm o próprio chapéu e o Humano tem rosto
+  // real + terno — acessórios de caixa neles ficariam errados.
+  if (id === 'rogue' && isMestre) {
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.85 });
     const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5, emissive: 0x991b1b, emissiveIntensity: 0.55 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff1a1a });
@@ -920,7 +1107,7 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
       boot.add(sole, upper);
       foot.add(boot);
     }
-  } else {
+  } else if (id === 'rogue') {
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.85 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55 });
     const greenMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.6 });
@@ -982,23 +1169,15 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
   rig.geloProp.removeFromParent();
   b.handL.add(rig.geloProp);
   rig.geloProp.position.set(0, 0, 0);
-  rig.geloProp.scale.setScalar(ROGUE_WEAPON_SCALE);
+  rig.geloProp.scale.setScalar(weaponScale);
 
   const mixer = new THREE.AnimationMixer(clone);
   const actions: Record<string, THREE.AnimationAction> = {};
-  for (const name of [
-    'Idle',
-    'Walking_A',
-    'Running_A',
-    '1H_Ranged_Aiming',
-    '1H_Ranged_Shooting',
-    'Jump_Start',
-    'Jump_Full_Short',
-    'Dodge_Forward',
-    'Cheer',
-  ]) {
-    const clip = THREE.AnimationClip.findByName(rogueTemplate.animations, name);
-    if (clip) actions[name] = mixer.clipAction(clip);
+  // Nomes canônicos do jogo -> nome do clip no modelo (o humano só tem
+  // idle/walk/run/wave; o que falta cai para 'Idle' na pose).
+  for (const [canonical, modelName] of Object.entries(def.clipMap)) {
+    const clip = THREE.AnimationClip.findByName(tpl.animations, modelName);
+    if (clip) actions[canonical] = mixer.clipAction(clip);
   }
   if (actions.Idle) {
     actions.Idle.play();
@@ -1011,10 +1190,35 @@ export function attachRogueGlb(rig: CharacterRig, appearanceInput?: Partial<Char
   rig.glbCurrentClip = 'Idle';
   rig.glbBones = b;
   rig.glbBlend = { crouch: 0, aim: 0, air: 0, slide: 0, swim: 0, para: 0 };
+  rig.glbKind = def.kind;
+  rig.glbHumanAim = 0;
+  // Base do quadril e repouso dos ossos (anti-acúmulo do humano, ver
+  // updateGlbCharacterPose). A "altura" do quadril é a própria posição
+  // de repouso (KayKit: Y; humano: Z local do Root girado).
+  rig.glbHipsBase = b.hips.position.clone();
+  rig.glbHipsUp = b.hips.position.clone().normalize();
+  rig.glbRestQuat = {
+    hips: b.hips.quaternion.clone(), spine: b.spine.quaternion.clone(),
+    head: b.head.quaternion.clone(), armL: b.armL.quaternion.clone(),
+    armR: b.armR.quaternion.clone(), legL: b.legL.quaternion.clone(),
+    legR: b.legR.quaternion.clone(), kneeL: b.kneeL.quaternion.clone(),
+    kneeR: b.kneeR.quaternion.clone(),
+  };
+  // Humano realista: carrega as animações Mixamo (retarget) e acopla
+  // quando chegarem; sem elas, fica só com idle/walk/run/wave do vsim.
+  if (def.kind === 'human') {
+    if (humanAnimsClips) attachHumanAnimsToRig(rig);
+    else {
+      humanRigsWaiting.add(rig);
+      loadHumanAnims();
+    }
+  }
   return true;
 }
 
-/** Cria o rig procedural e, se o GLB já carregou, acopla o Rogue do GitHub. */
+/** Cria o rig procedural e, se o GLB já carregou, acopla o personagem GLB
+ *  escolhido (Paraquedista padrão; Médica, Humano realista, Bárbaro e
+ *  Mago no Operador; Rogue nos bots). */
 export function createGlbCharacterModel(
   name: string,
   isLocal: boolean,
@@ -1026,7 +1230,7 @@ export function createGlbCharacterModel(
   clanColor?: string | null
 ): CharacterRig {
   const rig = createCharacterModel(name, isLocal, isBot, contactShadowTex, appearanceInput, pose, clanTag, clanColor);
-  attachRogueGlb(rig, appearanceInput);
+  attachCharacterGlb(rig, appearanceInput);
   return rig;
 }
 
@@ -1038,9 +1242,11 @@ export interface GlbPoseOpts {
   airborne: boolean;
   aiming: boolean;
   firing: boolean;
+  /** Recarregando (humano: clip Reload retargetado do Mixamo). */
+  reloading?: boolean;
   gelo: boolean;
   geloProgress: number;
-  dropPhase: 'skydive' | 'parachute' | 'landed';
+  dropPhase: 'skydive' | 'parachute' | 'landed' | 'plane';
   swimming: boolean;
   victory: boolean;
   victoryEmote: string;
@@ -1068,7 +1274,7 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   let timeScale = 1;
   if (opts.victory) {
     clip = 'Cheer';
-  } else if (opts.dropPhase !== 'landed') {
+  } else if (opts.dropPhase === 'skydive' || opts.dropPhase === 'parachute') {
     clip = 'Jump_Full_Short';
     timeScale = 0.8;
   } else if (opts.swimming) {
@@ -1080,8 +1286,15 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   } else if (opts.airborne) {
     clip = 'Jump_Start';
     timeScale = 0.9;
+  } else if (opts.reloading && rig.glbActions.Reload) {
+    // Humano: clip Reload retargetado (Mixamo). KayKit não tem Reload.
+    clip = 'Reload';
+    timeScale = 1;
   } else if (opts.aiming && opts.speed <= 0.35) {
     clip = opts.firing ? '1H_Ranged_Shooting' : '1H_Ranged_Aiming';
+  } else if (opts.crouching && rig.glbActions.Crouch_Idle) {
+    // Humano: clips de agachar retargetados (Mixamo). KayKit não tem.
+    clip = opts.speed > 0.35 ? 'Crouch_Walk' : 'Crouch_Idle';
   } else if (opts.sprinting) {
     clip = 'Running_A';
     timeScale = THREE.MathUtils.clamp(opts.speed / 6, 0.8, 1.6);
@@ -1099,6 +1312,27 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   } else if (action) {
     action.setEffectiveTimeScale(timeScale);
   }
+  // Humano: os clips do vsim são esparsos (2 keyframes) e o mixer nem
+  // sempre reescreve o osso — sem o reset, os offsets abaixo acumulam a
+  // cada frame (quadril afundando, braços subindo). Restaurar o repouso
+  // antes do update garante que cada offset é aplicado 1x/frame sobre o
+  // valor do clip (denso, reescrito) ou do repouso (constante). KayKit
+  // tem clips densos e não precisa do reset (comportamento mantido).
+  // Vinish também precisa do reset: o clip Idle não anima os joelhos
+  // (LowerLeg_L/R) — sem ele, o agachar acumula no joelho a cada frame.
+  if ((rig.glbKind === 'human' || rig.glbKind === 'vinish') && rig.glbHipsBase && rig.glbRestQuat) {
+    bones.hips.position.copy(rig.glbHipsBase);
+    const rq = rig.glbRestQuat;
+    bones.hips.quaternion.copy(rq.hips);
+    bones.spine.quaternion.copy(rq.spine);
+    bones.head.quaternion.copy(rq.head);
+    bones.armL.quaternion.copy(rq.armL);
+    bones.armR.quaternion.copy(rq.armR);
+    bones.legL.quaternion.copy(rq.legL);
+    bones.legR.quaternion.copy(rq.legR);
+    bones.kneeL.quaternion.copy(rq.kneeL);
+    bones.kneeR.quaternion.copy(rq.kneeR);
+  }
   rig.glbMixer.update(dt);
 
   // --- blends suaves (0..1) ---
@@ -1107,64 +1341,112 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   blend.air = damp(blend.air, opts.airborne ? 1 : 0);
   blend.slide = damp(blend.slide, opts.sliding ? 1 : 0);
   blend.swim = damp(blend.swim, opts.swimming ? 1 : 0);
-  blend.para = damp(blend.para, opts.dropPhase !== 'landed' ? 1 : 0);
+  blend.para = damp(blend.para, opts.dropPhase === 'skydive' || opts.dropPhase === 'parachute' ? 1 : 0);
   const c = blend.crouch;
   const s = blend.slide;
 
   // --- offsets nos ossos (somados por cima do clip) ---
+  // Humano realista (rig MakeHuman): o sinal da coluna é INVERTIDO em
+  // relação ao KayKit (medido no harness Node: rotateX(+) na spine_01
+  // inclina o tronco para trás, não para frente). Pernas/joelhos/braços
+  // têm o mesmo sinal nos dois rigs.
+  const spineSign = rig.glbKind === 'human' ? -1 : 1;
+  // Vinish (17 ossos, quadros locais sem torção): coluna/pernas/joelhos
+  // com o mesmo sinal do KayKit, mas o BRAÇO é invertido (medido no
+  // harness Node: rotateX(+) na UpperArm joga a mão para trás, -Z).
+  // armSign multiplica os rotateX de braço dos blocos abaixo.
+  const armSign = rig.glbKind === 'vinish' ? -1 : 1;
+  // Humano: com as animações Mixamo o clip de mira já levanta os braços;
+  // sem elas, a mira é procedural (ângulos medidos no harness Node:
+  // rxR 0.55 / rzR 0.15 / rxL 0.7 / rzL -0.2 deixam as duas mãos na
+  // frente do peito, na altura do peito, segurando o fuzil).
+  const humanAnims = rig.glbKind === 'human' && !!rig.glbActions['1H_Ranged_Aiming'];
+  rig.glbHumanAim = THREE.MathUtils.damp(rig.glbHumanAim ?? 0, opts.aiming ? 1 : 0, 10, dt);
+  const humanAim = rig.glbKind === 'human' && !humanAnims ? rig.glbHumanAim : 0;
+  if (humanAim > 0.01 && !opts.swimming && !opts.victory && opts.dropPhase === 'landed') {
+    bones.armR.rotateX(0.55 * humanAim);
+    bones.armL.rotateX(0.7 * humanAim);
+    bones.armL.rotateZ(-0.2 * humanAim);
+    bones.armR.rotateZ(0.15 * humanAim);
+  }
+  // Vinish: o modelo só tem Idle/Walk/Run — a mira é sempre procedural.
+  // Ângulos medidos no harness Node (mesma régua do humano): mãos na
+  // frente do peito, na altura do peito (esq. 0,51 m à frente, dir.
+  // 0,48 m; spread 0,63 m — igual à mira procedural do humano).
+  const vinishAim = rig.glbKind === 'vinish' ? rig.glbHumanAim : 0;
+  if (vinishAim > 0.01 && !opts.swimming && !opts.victory && opts.dropPhase === 'landed') {
+    bones.armR.rotateX(-1.15 * vinishAim);
+    bones.armL.rotateX(-1.3 * vinishAim);
+    bones.armL.rotateZ(-0.5 * vinishAim);
+    bones.armR.rotateZ(0.45 * vinishAim);
+  }
+  // Humano com clip retargetado ativo: o clip já faz a pose — os offsets
+  // procedurais daquele estado são pulados (senão dobram a pose).
+  const isHuman = rig.glbKind === 'human';
+  const crouchClip = isHuman && (rig.glbCurrentClip === 'Crouch_Idle' || rig.glbCurrentClip === 'Crouch_Walk');
+  const slideClip = isHuman && rig.glbCurrentClip === 'Dodge_Forward';
+  const airClip = isHuman && (rig.glbCurrentClip === 'Jump_Start' || rig.glbCurrentClip === 'Jump_Full_Short');
+  const shootClip = isHuman && rig.glbCurrentClip === '1H_Ranged_Shooting';
   // Agachar / deslizar: quadril mais baixo, joelhos dobrados, coxas à frente.
+  // O quadril desce ao longo de glbHipsUp (KayKit: Y; humano: Z local).
   const crouchDrop = 0.22 * c + 0.06 * s;
-  if (crouchDrop > 0.001) bones.hips.position.y -= crouchDrop;
-  if (c > 0.01) {
+  if (crouchDrop > 0.001 && !crouchClip) {
+    if (rig.glbHipsUp) bones.hips.position.addScaledVector(rig.glbHipsUp, -crouchDrop);
+    else bones.hips.position.y -= crouchDrop;
+  }
+  if (c > 0.01 && !crouchClip) {
     bones.legL.rotateX(-0.7 * c);
     bones.legR.rotateX(-0.7 * c);
     bones.kneeL.rotateX(1.1 * c);
     bones.kneeR.rotateX(1.1 * c);
-    bones.spine.rotateX(0.15 * c);
+    bones.spine.rotateX(0.15 * c * spineSign);
     bones.head.rotateX(-0.08 * c);
   }
-  if (s > 0.01) {
+  if (s > 0.01 && !slideClip) {
     bones.legL.rotateX(-0.25 * s);
     bones.legR.rotateX(-0.25 * s);
     bones.kneeL.rotateX(0.35 * s);
     bones.kneeR.rotateX(0.35 * s);
-    bones.spine.rotateX(0.18 * s);
+    bones.spine.rotateX(0.18 * s * spineSign);
   }
   // Pulo: pernas encolhidas.
-  if (blend.air > 0.01) {
+  if (blend.air > 0.01 && !airClip) {
     bones.legL.rotateX(-0.4 * blend.air);
     bones.legR.rotateX(-0.4 * blend.air);
     bones.kneeL.rotateX(0.7 * blend.air);
     bones.kneeR.rotateX(0.7 * blend.air);
   }
-  // Recuo do tiro (a mira em si já vem do clip 1H_Ranged_Aiming/Shooting).
-  if (opts.firing) {
-    bones.armR.rotateX(-0.05);
-    bones.spine.rotateX(0.04);
+  // Recuo do tiro (a mira em si já vem do clip 1H_Ranged_Aiming/Shooting;
+  // no humano sem animações, a mira é o bloco procedural acima).
+  // Vinish: braço invertido (armSign -1).
+  if (opts.firing && !shootClip) {
+    bones.armR.rotateX(-0.05 * armSign);
+    bones.spine.rotateX(0.04 * spineSign);
   }
-  // Gelo: braço esquerdo levanta o cristal.
+  // Gelo: braço esquerdo levanta o cristal (vinish: sinal invertido).
   if (opts.gelo) {
     const raise = Math.sin(opts.geloProgress * Math.PI);
-    bones.armL.rotateX(1.9 * raise);
+    bones.armL.rotateX(1.9 * raise * armSign);
     bones.armL.rotateZ(0.2 * raise);
   }
-  // Paraquedas: braços para cima.
+  // Paraquedas: braços para cima (vinish: rotateX invertido; o rotateZ
+  // do braço direito também inverte, para manter a abertura simétrica).
   if (blend.para > 0.01) {
-    bones.armL.rotateX(2.3 * blend.para);
-    bones.armR.rotateX(2.3 * blend.para);
+    bones.armL.rotateX(2.3 * blend.para * armSign);
+    bones.armR.rotateX(2.3 * blend.para * armSign);
     bones.armL.rotateZ(0.28 * blend.para);
-    bones.armR.rotateZ(0.28 * blend.para);
+    bones.armR.rotateZ(0.28 * blend.para * armSign);
     bones.legL.rotateX(-0.3 * blend.para);
     bones.legR.rotateX(-0.3 * blend.para);
     bones.kneeL.rotateX(0.4 * blend.para);
     bones.kneeR.rotateX(0.4 * blend.para);
   }
-  // Nado: braçada.
+  // Nado: braçada (vinish: braço invertido; pernas/coluna iguais).
   if (blend.swim > 0.01) {
     rig.walkPhase += dt * 10;
     const stroke = Math.sin(rig.walkPhase);
-    bones.armL.rotateX((0.6 + stroke * 1.0) * blend.swim);
-    bones.armR.rotateX((0.6 - stroke * 1.0) * blend.swim);
+    bones.armL.rotateX((0.6 + stroke * 1.0) * blend.swim * armSign);
+    bones.armR.rotateX((0.6 - stroke * 1.0) * blend.swim * armSign);
     bones.legL.rotateX((-0.5 + stroke * 0.35) * blend.swim);
     bones.legR.rotateX((-0.5 - stroke * 0.35) * blend.swim);
     bones.kneeL.rotateX(0.25 * blend.swim);
@@ -1173,7 +1455,9 @@ export function updateGlbCharacterPose(rig: CharacterRig, opts: GlbPoseOpts, dt:
   }
   // Vitória: o clip Cheer já dança; só um pulinho extra no quadril.
   if (opts.victory) {
-    bones.hips.position.y -= Math.abs(Math.sin(opts.victoryT * 5.2)) * 0.05;
+    const bounce = Math.abs(Math.sin(opts.victoryT * 5.2)) * 0.05;
+    if (rig.glbHipsUp) bones.hips.position.addScaledVector(rig.glbHipsUp, -bounce);
+    else bones.hips.position.y -= bounce;
   }
 }
 
@@ -1199,57 +1483,205 @@ export function disposeCharacterRig(rig: CharacterRig): void {
   disposeObject3D(rig.group);
 }
 
-/** Mira 3D presa em cima da arma (tubo + lente). Tamanho em unidades da arma. */
-function buildScope3D(scopeId: ScopeId): THREE.Group {
-  const s = new THREE.Group();
-  const body = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.7, roughness: 0.35 });
-  const lensColor = scopeId === 'red_dot' ? 0xef4444 : scopeId === 'scope_2x' ? 0x38bdf8 : scopeId === 'scope_4x' ? 0xf59e0b : 0xa855f7;
-  const lens = new THREE.MeshStandardMaterial({ color: lensColor, emissive: lensColor, emissiveIntensity: 0.6, metalness: 0.2, roughness: 0.1 });
-  const ring = new THREE.MeshStandardMaterial({ color: 0x0b1220, metalness: 0.8, roughness: 0.3 });
-  if (scopeId === 'red_dot') {
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.12), body);
-    const window = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.01), lens);
-    window.position.set(0, 0.02, -0.065);
-    s.add(housing, window);
-    return s;
+// ============================================================================
+// Armas 3D do GitHub (2026-12-09) — pacote Quaternius "50-lowpoly-guns"
+// via Touhid-HZ/shooter-asset-library (GitHub), licença CC0 1.0, ~62-80 KB
+// cada, sem textura externa (cores por vértice/material). Um modelo real
+// por arma do jogo: M416 = assaultrifle-1, AKM = assaultrifle-2, AWM =
+// sniperrifle-1, SPAS-12 = shotgun-1, Vector = submachinegun-1, P18C =
+// pistol-1. Medido no harness Node (GLTFLoader real): o eixo longo é X,
+// cano em +X (confirmado pelas prévias do pacote), mira em cima (+Y),
+// punho/carregador embaixo (-Y). O jogo aponta a arma para -Z, por isso
+// o clone gira +PI/2 (+X -> -Z). A âncora fica no punho (~32% do
+// comprimento a partir da coronha) e a escala normaliza o comprimento
+// para o mesmo do modelo procedural (AWM 0,64 m, Vector 0,34 m, demais
+// 0,48 m, P18C 0,22 m). Skins de arma (dourada, ártica etc.) continuam
+// no modelo procedural — o GLB só é usado com o acabamento 'classic'
+// (padrão), para a skin comprada na loja não sumir. Se o GLB falhar, o
+// procedural aparece (nunca trava).
+// ============================================================================
+
+interface WeaponGlbSpec {
+  file: string;
+  sizeX: number; // comprimento do modelo no eixo X (m)
+  minX: number; // x mínimo do modelo (traseira)
+  centerY: number; // y do centro da caixa (eixo do cano)
+  targetLength: number; // comprimento alvo no jogo (m)
+}
+
+const WEAPON_GLB_SPECS: Record<WeaponId, WeaponGlbSpec> = {
+  m416: { file: '/weapon-rifle-m416.glb', sizeX: 3.11, minX: -0.19, centerY: 0.19, targetLength: 0.48 },
+  akm: { file: '/weapon-rifle-akm.glb', sizeX: 5.42, minX: -1.6, centerY: 0.06, targetLength: 0.48 },
+  awm: { file: '/weapon-sniper-awm.glb', sizeX: 7.29, minX: -2.04, centerY: -0.05, targetLength: 0.64 },
+  spas12: { file: '/weapon-shotgun-spas12.glb', sizeX: 5.21, minX: -1.41, centerY: -0.05, targetLength: 0.48 },
+  vector: { file: '/weapon-smg-vector.glb', sizeX: 2.77, minX: -0.5, centerY: 0.1, targetLength: 0.34 },
+  p18c: { file: '/weapon-pistol-p18c.glb', sizeX: 1.82, minX: -0.34, centerY: 0.17, targetLength: 0.22 },
+};
+
+const weaponGlbTemplates = new Map<WeaponId, THREE.Group>();
+let weaponGlbLoadPromise: Promise<void> | null = null;
+
+export function isWeaponGlbReady(id: WeaponId): boolean {
+  return weaponGlbTemplates.has(id);
+}
+
+export function loadWeaponGlbs(): Promise<void> {
+  if (weaponGlbLoadPromise) return weaponGlbLoadPromise;
+  const loader = new GLTFLoader();
+  weaponGlbLoadPromise = Promise.all(
+    (Object.keys(WEAPON_GLB_SPECS) as WeaponId[]).map((id) =>
+      loader
+        .loadAsync(WEAPON_GLB_SPECS[id].file)
+        .then((g) => {
+          weaponGlbTemplates.set(id, g.scene);
+        })
+        .catch((err) => {
+          console.warn(`[Apex] arma GLB ${id} não carregou — modelo procedural mantido`, err);
+        })
+    )
+  ).then(() => undefined);
+  return weaponGlbLoadPromise;
+}
+
+/** Distância da boca do cano até a âncora (m) — posiciona o flash do tiro. */
+export function weaponMuzzleDistance(weaponId: WeaponId, finish: WeaponFinish = 'classic'): number {
+  if (finish === 'classic' && weaponGlbTemplates.has(weaponId)) {
+    const spec = WEAPON_GLB_SPECS[weaponId];
+    const anchorX = spec.minX + 0.32 * spec.sizeX;
+    const scale = spec.targetLength / spec.sizeX;
+    return (spec.sizeX + spec.minX - anchorX) * scale;
   }
-  const len = scopeId === 'scope_4x' ? 0.42 : scopeId === 'scope_thermal' ? 0.38 : 0.3;
-  const rad = scopeId === 'scope_2x' ? 0.045 : 0.05;
-  const tube = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 14), body);
+  return 0.68; // procedural: flash fixo em -0,68 (posição antiga)
+}
+
+// Luneta/mira procedural para a arma e para o loot no chão (2026-12-09).
+// Tubo ao longo de Z (frente em -Z), objetiva em sino na frente, lente com a
+// cor da mira, torres de ajuste em cima/lado e base de trilho embaixo.
+// O tamanho cresce com o zoom: 1x/Red Dot pequeno, AWM 8x grande com para-sol.
+export function createScopeAttachmentModel(
+  scopeId: ScopeId,
+  weaponId: WeaponId = 'm416'
+): THREE.Group {
+  const g = new THREE.Group();
+  const spec = SCOPES[scopeId] || SCOPES.red_dot;
+  const zoom = spec.id === 'scope_awm' ? 8 : spec.id === 'scope_thermal' ? 6
+    : spec.id === 'scope_6x' ? 6 : spec.id === 'scope_5x' ? 5
+    : spec.id === 'scope_4x' ? 4 : spec.id === 'scope_3x' ? 3
+    : spec.id === 'scope_2x' ? 2 : spec.id === 'scope_1x' ? 1 : 1.3;
+  const tubeLen = weaponId === 'awm' ? 0.3 : 0.1 + zoom * 0.028;
+  const tubeR = 0.02 + zoom * 0.0022;
+  const accent = new THREE.Color(spec.accentHex);
+
+  const gunmetal = sharedMat('wmat:gunmetal:scope', () => new THREE.MeshStandardMaterial({
+    color: 0x26323d, metalness: 0.78, roughness: 0.28, flatShading: true,
+  }));
+  const lensMat = sharedMat(`wmat:scope:lens:${spec.id}`, () => new THREE.MeshStandardMaterial({
+    color: accent, emissive: accent, emissiveIntensity: 0.55, metalness: 0.9, roughness: 0.1,
+  }));
+
+  // Tubo principal
+  const tube = new THREE.Mesh(
+    sharedGeo(`scope:tube:${zoom}`, () => new THREE.CylinderGeometry(tubeR, tubeR, tubeLen, 10)),
+    gunmetal
+  );
   tube.rotation.x = Math.PI / 2;
-  s.add(tube);
-  for (const z of [-len / 2 + 0.01, len / 2 - 0.01]) {
-    const r = new THREE.Mesh(new THREE.CylinderGeometry(rad * 1.2, rad * 1.2, 0.03, 14), ring);
-    r.rotation.x = Math.PI / 2;
-    r.position.set(0, 0, z);
-    s.add(r);
+  g.add(tube);
+
+  // Objetiva em sino (frente, -Z) nas miras 4x ou maiores
+  if (zoom >= 4) {
+    const bell = new THREE.Mesh(
+      sharedGeo(`scope:bell:${zoom}`, () => new THREE.CylinderGeometry(tubeR * 1.45, tubeR * 1.1, tubeLen * 0.22, 10)),
+      gunmetal
+    );
+    bell.rotation.x = Math.PI / 2;
+    bell.position.z = -tubeLen * 0.42;
+    g.add(bell);
   }
-  const eye = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.85, rad * 0.85, 0.02, 14), lens);
-  eye.rotation.x = Math.PI / 2;
-  eye.position.set(0, 0, len / 2 + 0.005);
-  s.add(eye);
-  return s;
+  // Para-sol longo da AWM 8x
+  if (spec.id === 'scope_awm') {
+    const shade = new THREE.Mesh(
+      sharedGeo('scope:shade:awm', () => new THREE.CylinderGeometry(tubeR * 1.5, tubeR * 1.5, tubeLen * 0.2, 10)),
+      gunmetal
+    );
+    shade.rotation.x = Math.PI / 2;
+    shade.position.z = -tubeLen * 0.55;
+    g.add(shade);
+  }
+
+  // Lente frontal com a cor da mira
+  const lens = new THREE.Mesh(
+    sharedGeo(`scope:lens:${zoom}`, () => new THREE.CircleGeometry(tubeR * 0.8, 12)),
+    lensMat
+  );
+  lens.position.z = -tubeLen * 0.5 - 0.002;
+  lens.rotation.y = Math.PI;
+  g.add(lens);
+
+  // Anéis do tubo
+  for (const rz of [-tubeLen * 0.28, tubeLen * 0.28]) {
+    const ring = new THREE.Mesh(
+      sharedGeo(`scope:ring:${zoom}`, () => new THREE.TorusGeometry(tubeR * 1.06, 0.004, 6, 14)),
+      gunmetal
+    );
+    ring.position.z = rz;
+    g.add(ring);
+  }
+
+  // Torres de ajuste (em cima + lado) nas miras 2x ou maiores
+  if (zoom >= 2) {
+    const turretTop = new THREE.Mesh(
+      sharedGeo(`scope:turret:${zoom}`, () => new THREE.CylinderGeometry(0.011, 0.011, 0.02, 8)),
+      gunmetal
+    );
+    turretTop.position.set(0, tubeR + 0.008, 0);
+    const turretSide = new THREE.Mesh(
+      sharedGeo(`scope:turret:${zoom}`, () => new THREE.CylinderGeometry(0.011, 0.011, 0.02, 8)),
+      gunmetal
+    );
+    turretSide.rotation.z = Math.PI / 2;
+    turretSide.position.set(tubeR + 0.008, 0, 0);
+    g.add(turretTop, turretSide);
+  }
+
+  // Base de trilho embaixo
+  const rail = new THREE.Mesh(
+    sharedGeo(`scope:rail:${zoom}`, () => new THREE.BoxGeometry(0.03, 0.014, tubeLen * 0.6)),
+    gunmetal
+  );
+  rail.position.y = -tubeR - 0.006;
+  g.add(rail);
+
+  g.traverse((c) => {
+    if ((c as THREE.Mesh).isMesh) (c as THREE.Mesh).castShadow = true;
+  });
+  return g;
 }
 
 export function createWeaponModel(
   weaponId: WeaponId,
   finish: WeaponFinish = 'classic',
-  scopeId: ScopeId | null = null
+  scopeId: ScopeId = 'red_dot'
 ): THREE.Group {
-  const g = createWeaponModelBase(weaponId, finish);
-  if (scopeId) {
-    const sc = buildScope3D(scopeId);
-    sc.scale.setScalar(0.4);
-    sc.position.set(0, 0.075, -0.04);
-    g.add(sc);
+  // Modelo GLB real (só com acabamento clássico — skins usam o procedural).
+  const glbTemplate = finish === 'classic' ? weaponGlbTemplates.get(weaponId) : undefined;
+  if (glbTemplate) {
+    const spec = WEAPON_GLB_SPECS[weaponId];
+    const scale = spec.targetLength / spec.sizeX;
+    const anchorX = spec.minX + 0.32 * spec.sizeX;
+    const clone = glbTemplate.clone(true) as THREE.Group;
+    clone.rotation.y = Math.PI / 2; // cano (+X) -> -Z (frente do jogo)
+    clone.scale.setScalar(scale);
+    clone.position.set(0, -spec.centerY * scale, anchorX * scale);
+    clone.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) {
+        c.castShadow = true;
+      }
+    });
+    const wrapper = new THREE.Group();
+    wrapper.add(clone);
+    return wrapper;
   }
-  return g;
-}
 
-function createWeaponModelBase(
-  weaponId: WeaponId,
-  finish: WeaponFinish = 'classic'
-): THREE.Group {
   const g = new THREE.Group();
 
   const finishMap: Record<WeaponFinish, { receiver: number; accent: number; metalness: number }> = {
@@ -1266,105 +1698,19 @@ function createWeaponModelBase(
   };
   const pal = finishMap[finish] || finishMap.classic;
 
-  // Visual 3D novo: P18C (pistola), AKM e Vector. Mesma escala da AWM/SPAS-12.
-  if (weaponId === 'p18c' || weaponId === 'akm' || weaponId === 'vector') {
-    const holder = new THREE.Group();
-    holder.scale.setScalar(0.4);
-    const steel = new THREE.MeshStandardMaterial({ color: pal.receiver, metalness: pal.metalness, roughness: 0.42 });
-    const accent = new THREE.MeshStandardMaterial({ color: pal.accent, metalness: 0.8, roughness: 0.35 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x7c4a22, metalness: 0.05, roughness: 0.7 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.1, roughness: 0.8 });
-    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
-      const mesh = new THREE.Mesh(geo, m);
-      mesh.position.set(x, y, z);
-      mesh.rotation.set(rx, ry, rz);
-      holder.add(mesh);
-    };
-    const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-    const cyl = (rt: number, rb: number, h: number) => new THREE.CylinderGeometry(rt, rb, h, 12);
-    if (weaponId === 'p18c') {
-      add(box(0.12, 0.16, 0.5), steel, 0, 0.04, 0);
-      add(cyl(0.02, 0.02, 0.2), steel, 0, 0.04, -0.35, Math.PI / 2);
-      add(box(0.11, 0.2, 0.14), dark, 0, -0.14, 0.12, 0, 0, 0.12);
-      add(box(0.06, 0.06, 0.12), accent, 0, -0.02, 0.02);
-      add(box(0.02, 0.1, 0.08), dark, 0, -0.1, -0.05);
-    } else if (weaponId === 'akm') {
-      add(box(0.16, 0.2, 0.95), steel, 0, 0, 0);
-      add(cyl(0.025, 0.028, 0.5), steel, 0, 0.02, -0.7, Math.PI / 2);
-      add(box(0.13, 0.12, 0.7), wood, 0, -0.02, 0.6);
-      add(box(0.14, 0.4, 0.2), dark, 0, -0.26, -0.05, 0, 0, 0.2);
-      add(box(0.12, 0.08, 0.3), accent, 0, 0.14, 0.2);
-    } else {
-      add(box(0.16, 0.18, 0.55), steel, 0, 0.02, 0);
-      add(cyl(0.025, 0.028, 0.3), steel, 0, 0.03, -0.42, Math.PI / 2);
-      add(box(0.1, 0.26, 0.12), dark, 0, -0.2, 0.05, 0, 0, 0.1);
-      add(box(0.14, 0.12, 0.2), accent, 0, 0.12, 0.15);
-    }
-    g.add(holder);
-    return g;
-  }
-
-  // Visual novo (prancha 3D): AWM e SPAS-12. Escala 0.4 para caber no tamanho do jogo.
-  if (weaponId === 'awm' || weaponId === 'spas12') {
-    const holder = new THREE.Group();
-    holder.scale.setScalar(0.4);
-    const steel = new THREE.MeshStandardMaterial({ color: pal.receiver, metalness: pal.metalness, roughness: 0.42 });
-    const accent = new THREE.MeshStandardMaterial({ color: pal.accent, metalness: 0.8, roughness: 0.35 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x7c4a22, metalness: 0.05, roughness: 0.7 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.1, roughness: 0.8 });
-    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
-      const mesh = new THREE.Mesh(geo, m);
-      mesh.position.set(x, y, z);
-      mesh.rotation.set(rx, ry, rz);
-      holder.add(mesh);
-    };
-    const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-    const cyl = (rt: number, rb: number, h: number) => new THREE.CylinderGeometry(rt, rb, h, 12);
-    if (weaponId === 'awm') {
-      add(box(0.18, 0.2, 1.3), steel, 0, 0, 0);
-      add(cyl(0.025, 0.028, 1.4), steel, 0, 0.02, -1.25, Math.PI / 2);
-      add(cyl(0.04, 0.04, 0.22), accent, 0, 0.02, -1.95, Math.PI / 2);
-      add(cyl(0.05, 0.05, 0.6), new THREE.MeshStandardMaterial({ color: 0x0b1220, metalness: 0.5, roughness: 0.2 }), 0, 0.2, 0.05, Math.PI / 2);
-      add(box(0.2, 0.1, 0.9), wood, 0, -0.14, 0.45);
-      add(box(0.14, 0.34, 0.3), dark, 0, -0.26, -0.1);
-    } else {
-      add(box(0.2, 0.22, 0.9), steel, 0, 0, 0);
-      add(cyl(0.04, 0.045, 1.3), steel, 0, 0.04, -0.9, Math.PI / 2);
-      add(cyl(0.045, 0.045, 0.7), steel, 0, -0.07, -0.85, Math.PI / 2);
-      add(box(0.18, 0.1, 0.5), accent, 0, -0.1, -0.3);
-      add(box(0.16, 0.14, 0.7), wood, 0, -0.02, 0.7);
-      add(box(0.12, 0.3, 0.12), steel, 0, -0.24, 0.1, 0.2);
-    }
-    g.add(holder);
-    return g;
-  }
-
-  if (weaponId === 'm416' && rifleTemplate) {
-    const holder = new THREE.Group();
-    holder.scale.setScalar(RIFLE_GLB_SCALE);
-    const gunMesh = rifleTemplate.clone();
-    // Centro raw da malha (≈ 0, 0.76, -2.69) levado para a origem da arma.
-    gunMesh.position.set(0, -0.76, 2.055);
-    gunMesh.material = new THREE.MeshStandardMaterial({
-      color: pal.receiver, metalness: pal.metalness, roughness: 0.42,
-    });
-    holder.add(gunMesh);
-    g.add(holder);
-    return g;
-  }
-
-  const gunmetal = new THREE.MeshStandardMaterial({
+  // Materiais compartilhados por acabamento (cache no topo do arquivo).
+  const gunmetal = sharedMat(`wmat:${finish}:gunmetal`, () => new THREE.MeshStandardMaterial({
     color: pal.receiver,
     metalness: pal.metalness,
     roughness: 0.28,
     flatShading: true,
-  });
-  const polymer = new THREE.MeshStandardMaterial({
+  }));
+  const polymer = sharedMat('wmat:polymer', () => new THREE.MeshStandardMaterial({
     color: 0x15191e,
     metalness: 0.2,
     roughness: 0.68,
     flatShading: true,
-  });
+  }));
   const accentColor =
     finish === 'classic'
       ? weaponId === 'akm'
@@ -1373,33 +1719,33 @@ function createWeaponModelBase(
         ? 0x3f5a36
         : pal.accent
       : pal.accent;
-  const accentMat = new THREE.MeshStandardMaterial({
+  const accentMat = sharedMat(`wmat:${finish}:${weaponId}:accent`, () => new THREE.MeshStandardMaterial({
     color: accentColor,
     metalness: 0.45,
     roughness: 0.45,
     flatShading: true,
-  });
-  const railMat = new THREE.MeshStandardMaterial({
+  }));
+  const railMat = sharedMat('wmat:rail', () => new THREE.MeshStandardMaterial({
     color: 0x94a3b8,
     metalness: 0.85,
     roughness: 0.25,
     flatShading: true,
-  });
-  const opticGlass = new THREE.MeshStandardMaterial({
+  }));
+  const opticGlass = sharedMat('wmat:optic', () => new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0ea5e9,
     emissiveIntensity: 0.5,
     metalness: 0.9,
     roughness: 0.1,
-  });
+  }));
 
   if (weaponId === 'p18c') {
-    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.058, 0.22), gunmetal);
+    const slide = new THREE.Mesh(sharedGeo('wgeo:p18c:slide', () => new THREE.BoxGeometry(0.048, 0.058, 0.22)), gunmetal);
     slide.position.set(0, 0.03, -0.04);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.12, 0.056), polymer);
+    const grip = new THREE.Mesh(sharedGeo('wgeo:p18c:grip', () => new THREE.BoxGeometry(0.042, 0.12, 0.056)), polymer);
     grip.position.set(0, -0.04, 0.03);
     grip.rotation.x = 0.22;
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.06, 6), gunmetal);
+    const barrel = new THREE.Mesh(sharedGeo('wgeo:p18c:barrel', () => new THREE.CylinderGeometry(0.013, 0.013, 0.06, 6)), gunmetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.03, -0.16);
     g.add(slide, grip, barrel);
@@ -1409,64 +1755,59 @@ function createWeaponModelBase(
   const length = weaponId === 'awm' ? 0.64 : weaponId === 'vector' ? 0.34 : 0.48;
 
   // Faceted Receiver
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, length * 0.68), gunmetal);
+  const receiver = new THREE.Mesh(sharedGeo(`wgeo:${length}:receiver`, () => new THREE.BoxGeometry(0.06, 0.09, length * 0.68)), gunmetal);
   receiver.position.set(0, 0.012, -0.05);
 
   // Top Picatinny Rail
-  const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.02, length * 0.92), railMat);
+  const topRail = new THREE.Mesh(sharedGeo(`wgeo:${length}:topRail`, () => new THREE.BoxGeometry(0.034, 0.02, length * 0.92)), railMat);
   topRail.position.set(0, 0.062, -length * 0.24);
 
   // Handguard / Forend
-  const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.068, length * 0.56), accentMat);
+  const handguard = new THREE.Mesh(sharedGeo(`wgeo:${length}:handguard`, () => new THREE.BoxGeometry(0.054, 0.068, length * 0.56)), accentMat);
   handguard.position.set(0, 0.015, -length * 0.58);
 
   // Barrel + Front Sight + Muzzle brake
   const barrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.015, 0.017, length * 0.68, 6),
+    sharedGeo(`wgeo:${length}:barrel`, () => new THREE.CylinderGeometry(0.015, 0.017, length * 0.68, 6)),
     gunmetal
   );
   barrel.rotation.x = Math.PI / 2;
   barrel.position.set(0, 0.02, -length * 0.94);
 
-  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.045, 0.03), gunmetal);
+  const frontSight = new THREE.Mesh(sharedGeo('wgeo:frontSight', () => new THREE.BoxGeometry(0.016, 0.045, 0.03)), gunmetal);
   frontSight.position.set(0, 0.055, -length * 0.92);
 
-  const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.021, 0.065, 6), gunmetal);
+  const muzzle = new THREE.Mesh(sharedGeo('wgeo:muzzle', () => new THREE.CylinderGeometry(0.024, 0.021, 0.065, 6)), gunmetal);
   muzzle.rotation.x = Math.PI / 2;
   muzzle.position.set(0, 0.02, -length * 1.26);
 
   // Angled Tactical Stock
-  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.1, 0.25), accentMat);
+  const stock = new THREE.Mesh(sharedGeo('wgeo:stock', () => new THREE.BoxGeometry(0.046, 0.1, 0.25)), accentMat);
   stock.position.set(0, -0.012, 0.21);
 
   // Pistol Grip
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.115, 0.052), polymer);
+  const grip = new THREE.Mesh(sharedGeo('wgeo:grip', () => new THREE.BoxGeometry(0.042, 0.115, 0.052)), polymer);
   grip.position.set(0, -0.062, 0.05);
   grip.rotation.x = 0.25;
 
   // Curved Faceted Magazine
   const mag = new THREE.Mesh(
-    new THREE.BoxGeometry(0.038, weaponId === 'awm' ? 0.085 : 0.17, 0.064),
+    sharedGeo(`wgeo:${weaponId === 'awm' ? 'awm' : 'std'}:mag`, () => new THREE.BoxGeometry(0.038, weaponId === 'awm' ? 0.085 : 0.17, 0.064)),
     polymer
   );
   mag.position.set(0, -0.095, -0.095);
   mag.rotation.x = weaponId === 'akm' ? -0.24 : -0.14;
 
-  // Optic / Holographic Sight or Scope
-  const scopeRadius = weaponId === 'awm' ? 0.03 : 0.022;
-  const scopeLen = weaponId === 'awm' ? 0.24 : 0.11;
-  const scopeBody = new THREE.Mesh(
-    new THREE.CylinderGeometry(scopeRadius, scopeRadius, scopeLen, 6),
-    gunmetal
-  );
-  scopeBody.rotation.x = Math.PI / 2;
-  scopeBody.position.set(0, 0.088, -0.04);
-
-  const lens = new THREE.Mesh(new THREE.CircleGeometry(scopeRadius * 0.78, 8), opticGlass);
-  lens.position.set(0, 0.088, -0.04 - scopeLen * 0.505);
-  lens.rotation.y = Math.PI;
-
-  g.add(receiver, topRail, handguard, barrel, frontSight, muzzle, stock, grip, mag, scopeBody, lens);
+  // Mira equipada na arma (2026-12-09): luneta procedural no trilho superior.
+  // Design inspirado nas miras do GitHub/3DAssets "Mega Weapon Pack" (Rifle
+  // Scope 4x/8x — tubo com objetiva em sino, torres de ajuste e base de trilho)
+  // e vinish.dev (CC BY 4.0 — Rifle Scope 33 cm, 3 torres, anéis e base):
+  // tubo + objetiva + lente com a cor da mira + torres. Nada copiado — o
+  // modelo é desenhado por código, no mesmo estilo das outras armas do jogo.
+  // Red Dot mantém a ótica pequena de antes; miras maiores crescem com o zoom.
+  const scopeParts = createScopeAttachmentModel(scopeId, weaponId);
+  scopeParts.position.set(0, 0.088, -0.04);
+  g.add(receiver, topRail, handguard, barrel, frontSight, muzzle, stock, grip, mag, scopeParts);
   g.traverse((c) => {
     if ((c as THREE.Mesh).isMesh) {
       c.castShadow = true;
@@ -1843,7 +2184,7 @@ export function createCharacterModel(
 
   const weaponAnchor = new THREE.Group();
   const initialWeaponId = pose === 'lobby' ? app.previewWeapon : 'm416';
-  const weaponMesh = createWeaponModel(initialWeaponId, app.weaponFinish);
+  const weaponMesh = createWeaponModel(initialWeaponId, app.weaponFinish, app.scopeId ?? 'red_dot');
   weaponAnchor.add(weaponMesh);
 
   // Positive rotation.x swings hanging arms (-Y) FORWARD (-Z) in front of the chest!
@@ -1871,7 +2212,7 @@ export function createCharacterModel(
     })
   );
   muzzleFlash.rotation.x = -Math.PI / 2;
-  muzzleFlash.position.set(0, 0.02, -0.68);
+  muzzleFlash.position.set(0, 0.02, -weaponMuzzleDistance(initialWeaponId, app.weaponFinish));
   muzzleFlash.visible = false;
   weaponAnchor.add(muzzleFlash);
 
@@ -2043,6 +2384,7 @@ export function createCharacterModel(
     lastLabelKey,
     currentWeaponId: initialWeaponId,
     currentFinish: app.weaponFinish,
+    currentScopeId: app.scopeId ?? 'red_dot',
     pose,
     walkPhase: 0,
     lastStepPhase: 0,
@@ -2122,61 +2464,72 @@ export function updateCharacterNameplate(
   rig.lastLabelKey = key;
 }
 
-function rebuildCharacterWeapon(rig: CharacterRig, weaponId: WeaponId, finish: WeaponFinish, scope: ScopeId | null): void {
-  const flash = rig.muzzleFlash;
-  while (rig.weaponAnchor.children.length > 0) {
-    rig.weaponAnchor.remove(rig.weaponAnchor.children[0]);
-  }
-  rig.currentScope = scope;
-  const newWeapon = createWeaponModel(weaponId, finish, scope);
-  rig.weaponAnchor.add(newWeapon);
-  rig.weaponAnchor.add(flash);
-}
-
 export function swapCharacterWeapon(
   rig: CharacterRig,
   weaponId: WeaponId,
   finish: WeaponFinish = rig.currentFinish,
-  scope: ScopeId | null = rig.currentScope ?? null
+  scopeId: ScopeId = rig.currentScopeId ?? 'red_dot',
+  force = false
 ): void {
-  if (rig.currentWeaponId === weaponId && rig.currentFinish === finish && (rig.currentScope ?? null) === scope) return;
+  if (!force && rig.currentWeaponId === weaponId && rig.currentFinish === finish && rig.currentScopeId === scopeId) return;
   rig.currentWeaponId = weaponId;
   rig.currentFinish = finish;
-  rebuildCharacterWeapon(rig, weaponId, finish, scope);
+  rig.currentScopeId = scopeId;
+  const flash = rig.muzzleFlash;
+  while (rig.weaponAnchor.children.length > 0) {
+    rig.weaponAnchor.remove(rig.weaponAnchor.children[0]);
+  }
+  const newWeapon = createWeaponModel(weaponId, finish, scopeId);
+  rig.weaponAnchor.add(newWeapon);
+  rig.weaponAnchor.add(flash);
+  // Flash do tiro na boca do cano (o GLB tem o cano mais curto que o
+  // procedural; sem isso o flash flutuaria à frente da arma).
+  flash.position.z = -weaponMuzzleDistance(weaponId, finish);
 }
 
-/** Recria a arma já equipada (usado quando o rifle GLB termina de carregar). */
+/** Recria a arma atual do rig (usado quando os GLBs de arma carregam). */
 export function refreshCharacterWeapon(rig: CharacterRig): void {
-  rebuildCharacterWeapon(rig, rig.currentWeaponId, rig.currentFinish, rig.currentScope ?? null);
+  swapCharacterWeapon(rig, rig.currentWeaponId, rig.currentFinish, rig.currentScopeId ?? 'red_dot', true);
 }
 
 // ============================================================================
-// Veículos GLB do GitHub — Kenney Starter-Kit-Racing (KenneyNL, CC0 1.0)
-// Caminhões (vermelho/verde/amarelo) e moto, ~90-105 KB cada, ~2-3k tris,
-// rodas separadas com nome (wheel-front-left, wheel-back, ...). Frente do
-// modelo em +Z, igual ao veículo procedural do jogo. Arquivos em
-// public/vehicle-truck-*.glb e public/vehicle-motorcycle.glb.
-// Mapeamento: suv -> caminhão vermelho, sedan -> caminhão amarelo,
-// jeep -> caminhão verde, buggy -> moto.
+// Veículos GLB do GitHub — Kenney Car Kit 3.1 (KenneyNL, CC0 1.0) e Kenney
+// Starter-Kit-Racing (CC0 1.0). Carros de passeio/esportivo/caminhonete e
+// SUV (~170-210 KB cada, ~2k tris, rodas separadas com nome
+// wheel-front-left, wheel-back, ...). Frente do modelo em +Z (rodas
+// "front" em +Z, medido no harness), igual ao veículo procedural do jogo.
+// Os GLBs Kenney usam UMA textura compartilhada externa
+// (Textures/colormap.png, 512², CC0, SHA-256 f3622a03...) — o arquivo
+// VIVE em public/Textures/colormap.png e é OBRIGATÓRIO, senão os carros
+// aparecem brancos (o GLB carrega a textura por caminho relativo).
+// Mapeamento (2026-12-09): suv -> SUV Kenney, sedan -> sedã Kenney,
+// sport -> sedã esportivo Kenney (com aerofólio), pickup -> caminhonete
+// Kenney, jeep -> caminhão verde Racing, buggy -> moto Racing.
 // ============================================================================
 
 const VEHICLE_GLB_FILES: Record<VehicleType, string> = {
-  suv: '/vehicle-truck-red.glb',
-  sedan: '/vehicle-truck-yellow.glb',
+  suv: '/vehicle-suv.glb',
+  sedan: '/vehicle-sedan.glb',
   buggy: '/vehicle-motorcycle.glb',
   jeep: '/vehicle-truck-green.glb',
+  sport: '/vehicle-sport.glb',
+  pickup: '/vehicle-pickup.glb',
 };
 const VEHICLE_GLB_SCALE: Record<VehicleType, number> = {
-  suv: 1.55,
-  sedan: 1.5,
+  suv: 1.6,
+  sedan: 1.7,
   buggy: 1.4,
   jeep: 1.55,
+  sport: 1.7,
+  pickup: 1.5,
 };
 const VEHICLE_GLB_HP_Y: Record<VehicleType, number> = {
-  suv: 2.6,
-  sedan: 2.5,
+  suv: 2.2,
+  sedan: 2.3,
   buggy: 2.2,
   jeep: 2.6,
+  sport: 2.0,
+  pickup: 2.1,
 };
 
 const vehicleGlbTemplates = new Map<VehicleType, THREE.Group>();
@@ -2858,18 +3211,20 @@ export function createLootModel(item: LootItemState): THREE.Group {
       ? new THREE.Color(0x94a3b8)
       : item.kind === 'uav'
       ? new THREE.Color(0x22d3ee)
+      : item.kind === 'scope'
+      ? new THREE.Color(SCOPES[item.scopeId || 'red_dot'].accentHex)
       : item.kind === 'deathbox'
       ? new THREE.Color(0xf59e0b)
       : new THREE.Color(0xeab308);
 
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.45, 0.62, 24),
-    new THREE.MeshBasicMaterial({
+    sharedGeo('loot:ring', () => new THREE.RingGeometry(0.45, 0.62, 24)),
+    sharedMat(`loot:ring:${glowColor.getHexString()}`, () => new THREE.MeshBasicMaterial({
       color: glowColor,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.75,
-    })
+    }))
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
@@ -2886,32 +3241,32 @@ export function createLootModel(item: LootItemState): THREE.Group {
     inner.add(wMesh);
   } else if (item.kind === 'medkit') {
     const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.36, 0.42),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+      sharedGeo('loot:medkit:box', () => new THREE.BoxGeometry(0.55, 0.36, 0.42)),
+      sharedMat('loot:medkit:box', () => new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }))
     );
     const crossH = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.08, 0.44),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.4 })
+      sharedGeo('loot:medkit:crossH', () => new THREE.BoxGeometry(0.28, 0.08, 0.44)),
+      sharedMat('loot:medkit:cross', () => new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.4 }))
     );
     const crossV = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.24, 0.44),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.4 })
+      sharedGeo('loot:medkit:crossV', () => new THREE.BoxGeometry(0.08, 0.24, 0.44)),
+      sharedMat('loot:medkit:cross', () => new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x7f1d1d, emissiveIntensity: 0.4 }))
     );
     inner.add(box, crossH, crossV);
   } else if (item.kind === 'armor') {
     const vest = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.56, 0.32),
-      new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.4, roughness: 0.4 })
+      sharedGeo('loot:armor:vest', () => new THREE.BoxGeometry(0.54, 0.56, 0.32)),
+      sharedMat('loot:armor:vest', () => new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.4, roughness: 0.4 }))
     );
     const plate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.38, 0.38, 0.36),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.7, roughness: 0.25 })
+      sharedGeo('loot:armor:plate', () => new THREE.BoxGeometry(0.38, 0.38, 0.36)),
+      sharedMat('loot:armor:plate', () => new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.7, roughness: 0.25 }))
     );
     inner.add(vest, plate);
   } else if (item.kind === 'gelo') {
     const crystal = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, 0.48, 0.24),
-      new THREE.MeshStandardMaterial({
+      sharedGeo('loot:gelo:crystal', () => new THREE.BoxGeometry(0.56, 0.48, 0.24)),
+      sharedMat('loot:gelo:crystal', () => new THREE.MeshStandardMaterial({
         color: 0x7dd3fc,
         emissive: 0x0284c7,
         emissiveIntensity: 0.35,
@@ -2919,66 +3274,66 @@ export function createLootModel(item: LootItemState): THREE.Group {
         metalness: 0.25,
         transparent: true,
         opacity: 0.88,
-      })
+      }))
     );
     const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.2, 0),
-      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.5 })
+      sharedGeo('loot:gelo:core', () => new THREE.OctahedronGeometry(0.2, 0)),
+      sharedMat('loot:gelo:core', () => new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.5 }))
     );
     inner.add(crystal, core);
   } else if (item.kind === 'frag') {
     const body = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.21, 0),
-      new THREE.MeshStandardMaterial({ color: 0x3f4f32, roughness: 0.45, metalness: 0.45 })
+      sharedGeo('loot:frag:body', () => new THREE.DodecahedronGeometry(0.21, 0)),
+      sharedMat('loot:frag:body', () => new THREE.MeshStandardMaterial({ color: 0x3f4f32, roughness: 0.45, metalness: 0.45 }))
     );
     const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.19, 0.19, 0.06, 12),
-      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x9a3412, emissiveIntensity: 0.55, roughness: 0.25 })
+      sharedGeo('loot:frag:band', () => new THREE.CylinderGeometry(0.19, 0.19, 0.06, 12)),
+      sharedMat('loot:frag:band', () => new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x9a3412, emissiveIntensity: 0.55, roughness: 0.25 }))
     );
     const cap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07, 0.09, 0.12, 8),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.2 })
+      sharedGeo('loot:frag:cap', () => new THREE.CylinderGeometry(0.07, 0.09, 0.12, 8)),
+      sharedMat('loot:frag:cap', () => new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.2 }))
     );
     cap.position.y = 0.2;
     const pin = new THREE.Mesh(
-      new THREE.TorusGeometry(0.06, 0.014, 6, 12),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.2 })
+      sharedGeo('loot:frag:pin', () => new THREE.TorusGeometry(0.06, 0.014, 6, 12)),
+      sharedMat('loot:frag:pin', () => new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.2 }))
     );
     pin.position.set(0.09, 0.22, 0);
     inner.add(body, band, cap, pin);
   } else if (item.kind === 'smoke') {
     const can = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.13, 0.13, 0.44, 14),
-      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.6 })
+      sharedGeo('loot:smoke:can', () => new THREE.CylinderGeometry(0.13, 0.13, 0.44, 14)),
+      sharedMat('loot:smoke:can', () => new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.6 }))
     );
     const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.136, 0.136, 0.1, 14),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0x64748b, emissiveIntensity: 0.35, roughness: 0.25 })
+      sharedGeo('loot:smoke:stripe', () => new THREE.CylinderGeometry(0.136, 0.136, 0.1, 14)),
+      sharedMat('loot:smoke:stripe', () => new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0x64748b, emissiveIntensity: 0.35, roughness: 0.25 }))
     );
     const nozzle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.08, 0.09, 10),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.25 })
+      sharedGeo('loot:smoke:nozzle', () => new THREE.CylinderGeometry(0.06, 0.08, 0.09, 10)),
+      sharedMat('loot:smoke:nozzle', () => new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.25 }))
     );
     nozzle.position.y = 0.25;
     inner.add(can, stripe, nozzle);
   } else if (item.kind === 'uav') {
     const hub = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.1, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.75, roughness: 0.25 })
+      sharedGeo('loot:uav:hub', () => new THREE.BoxGeometry(0.28, 0.1, 0.28)),
+      sharedMat('loot:uav:hub', () => new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.75, roughness: 0.25 }))
     );
     const eye = new THREE.Mesh(
-      new THREE.SphereGeometry(0.07, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.9, roughness: 0.1 })
+      sharedGeo('loot:uav:eye', () => new THREE.SphereGeometry(0.07, 10, 8)),
+      sharedMat('loot:uav:eye', () => new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.9, roughness: 0.1 }))
     );
     eye.position.y = -0.05;
     inner.add(hub, eye);
-    const armMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
-    const rotorMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
+    const armMat = sharedMat('loot:uav:arm', () => new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }));
+    const rotorMat = sharedMat('loot:uav:rotor', () => new THREE.MeshBasicMaterial({ color: 0x67e8f9, side: THREE.DoubleSide, transparent: true, opacity: 0.72 }));
     for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.045), armMat);
+      const arm = new THREE.Mesh(sharedGeo('loot:uav:arm', () => new THREE.BoxGeometry(0.32, 0.03, 0.045)), armMat);
       arm.position.set(ax * 0.16, 0.02, az * 0.16);
       arm.rotation.y = Math.atan2(ax, az);
-      const rotor = new THREE.Mesh(new THREE.RingGeometry(0.04, 0.12, 12), rotorMat);
+      const rotor = new THREE.Mesh(sharedGeo('loot:uav:rotor', () => new THREE.RingGeometry(0.04, 0.12, 12)), rotorMat);
       rotor.rotation.x = -Math.PI / 2;
       rotor.position.set(ax * 0.26, 0.05, az * 0.26);
       inner.add(arm, rotor);
@@ -2986,22 +3341,22 @@ export function createLootModel(item: LootItemState): THREE.Group {
   } else if (item.kind === 'deathbox') {
     inner.position.y = 0.22;
     const base = new THREE.Mesh(
-      new THREE.BoxGeometry(0.92, 0.42, 0.56),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.62, roughness: 0.38 })
+      sharedGeo('loot:deathbox:base', () => new THREE.BoxGeometry(0.92, 0.42, 0.56)),
+      sharedMat('loot:deathbox:base', () => new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.62, roughness: 0.38 }))
     );
     const lid = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.1, 0.6),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.78, roughness: 0.24 })
+      sharedGeo('loot:deathbox:lid', () => new THREE.BoxGeometry(0.96, 0.1, 0.6)),
+      sharedMat('loot:deathbox:lid', () => new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.78, roughness: 0.24 }))
     );
     lid.position.y = 0.23;
     const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.98, 0.06, 0.62),
-      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.75, roughness: 0.2 })
+      sharedGeo('loot:deathbox:trim', () => new THREE.BoxGeometry(0.98, 0.06, 0.62)),
+      sharedMat('loot:deathbox:trim', () => new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.75, roughness: 0.2 }))
     );
     trim.position.y = 0.16;
     const claspL = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.16, 0.62),
-      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.2 })
+      sharedGeo('loot:deathbox:clasp', () => new THREE.BoxGeometry(0.1, 0.16, 0.62)),
+      sharedMat('loot:deathbox:clasp', () => new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.2 }))
     );
     claspL.position.set(-0.28, 0.12, 0);
     const claspR = claspL.clone();
@@ -3009,24 +3364,31 @@ export function createLootModel(item: LootItemState): THREE.Group {
     inner.add(base, lid, trim, claspL, claspR);
 
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07, 0.22, 6.5, 8),
-      new THREE.MeshBasicMaterial({
+      sharedGeo('loot:deathbox:beam', () => new THREE.CylinderGeometry(0.07, 0.22, 6.5, 8)),
+      sharedMat('loot:deathbox:beam', () => new THREE.MeshBasicMaterial({
         color: 0xfbbf24,
         transparent: true,
         opacity: 0.26,
         depthWrite: false,
-      })
+      }))
     );
     beam.position.y = 3.25;
     g.add(beam);
+  } else if (item.kind === 'scope') {
+    // Mira no chão: luneta deitada, maior conforme o zoom, com a cor da mira
+    const scopeMesh = createScopeAttachmentModel(item.scopeId || 'red_dot');
+    scopeMesh.scale.setScalar(1.6);
+    scopeMesh.rotation.z = 0.28;
+    scopeMesh.rotation.y = 0.5;
+    inner.add(scopeMesh);
   } else {
     const crate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.5, 0.32, 0.38),
-      new THREE.MeshStandardMaterial({ color: 0x3f4a3c, metalness: 0.5, roughness: 0.5 })
+      sharedGeo('loot:ammo:crate', () => new THREE.BoxGeometry(0.5, 0.32, 0.38)),
+      sharedMat('loot:ammo:crate', () => new THREE.MeshStandardMaterial({ color: 0x3f4a3c, metalness: 0.5, roughness: 0.5 }))
     );
     const band = new THREE.Mesh(
-      new THREE.BoxGeometry(0.52, 0.08, 0.4),
-      new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.7, roughness: 0.3 })
+      sharedGeo('loot:ammo:band', () => new THREE.BoxGeometry(0.52, 0.08, 0.4)),
+      sharedMat('loot:ammo:band', () => new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.7, roughness: 0.3 }))
     );
     inner.add(crate, band);
   }
@@ -3055,39 +3417,48 @@ export function createBarricadeModel(
   };
   const edgeTint = tintMap[b.skin] || 0xbae6fd;
 
+  // Otimização (2026-12-09): a barricada tem tamanho FIXO no servidor
+  // (width 3, height 2.2 — server.js deploy_barricade e bot), então TODAS
+  // as geometrias são compartilhadas (sharedGeo) e os materiais de borda/
+  // HP também (sharedMat). Antes cada gelo criava 10 geometrias + 4
+  // materiais novos (até 24 gelos = 240 geometrias + 96 materiais, com
+  // alocação e GC no meio da partida). Agora só o material da face é
+  // criado por gelo — ele referencia a textura do engine atual e por
+  // isso NÃO pode ser compartilhado (a textura morre com o engine).
+  // disposeObject3D já respeita userData.shared: o cache sobrevive.
+  // O gelo novo é opaco (sem transparent) — parede sólida, legível como
+  // barricada, e sem o custo do passo de transparência/ordenação.
   const faceMat = new THREE.MeshStandardMaterial({
     map: skinTex,
     color: 0xffffff,
-    roughness: 0.22,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 0.94,
-  });
-
-  const crystalEdgeMat = new THREE.MeshStandardMaterial({
-    color: edgeTint,
+    roughness: 0.12,
+    metalness: 0.08,
     emissive: edgeTint,
-    emissiveIntensity: 0.18,
-    roughness: 0.16,
-    metalness: 0.3,
-    transparent: true,
-    opacity: 0.85,
+    emissiveIntensity: 0.05,
   });
 
-  // Main textured center slab (both sides show "APEX DROP BR"!)
+  const crystalEdgeMat = sharedMat(
+    `barricade:edge:${b.skin}`,
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: edgeTint,
+        emissive: edgeTint,
+        emissiveIntensity: 0.22,
+        roughness: 0.14,
+        metalness: 0.25,
+      })
+  );
+
+  // Main textured center slab (both sides show the ice crystal!)
   const centerW = b.width * 0.58;
   const wingW = b.width * 0.26;
   const h = b.height;
   const thick = 0.28;
 
-  const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(centerW, h, thick), [
-    crystalEdgeMat,
-    crystalEdgeMat,
-    crystalEdgeMat,
-    crystalEdgeMat,
-    faceMat,
-    faceMat,
-  ]);
+  const centerPanel = new THREE.Mesh(
+    sharedGeo('barricade:center', () => new THREE.BoxGeometry(centerW, h, thick)),
+    [crystalEdgeMat, crystalEdgeMat, crystalEdgeMat, crystalEdgeMat, faceMat, faceMat]
+  );
   centerPanel.position.set(0, h * 0.5, 0);
   centerPanel.castShadow = true;
   centerPanel.receiveShadow = true;
@@ -3095,14 +3466,10 @@ export function createBarricadeModel(
 
   // Angled left & right wing ice shields wrapping forward slightly
   for (const side of [-1, 1]) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(wingW, h * 0.92, thick * 0.92), [
-      crystalEdgeMat,
-      crystalEdgeMat,
-      crystalEdgeMat,
-      crystalEdgeMat,
-      faceMat,
-      faceMat,
-    ]);
+    const wing = new THREE.Mesh(
+      sharedGeo('barricade:wing', () => new THREE.BoxGeometry(wingW, h * 0.92, thick * 0.92)),
+      [crystalEdgeMat, crystalEdgeMat, crystalEdgeMat, crystalEdgeMat, faceMat, faceMat]
+    );
     wing.position.set(side * (centerW * 0.5 + wingW * 0.42), h * 0.46, -0.2);
     wing.rotation.y = side * -0.42;
     wing.castShadow = true;
@@ -3110,25 +3477,63 @@ export function createBarricadeModel(
     group.add(wing);
   }
 
-  // Faceted Ice Shard Crest along the top edge
-  for (let i = -2; i <= 2; i++) {
-    const shard = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 4), crystalEdgeMat);
-    shard.position.set(i * (centerW * 0.22), h + 0.14, 0);
+  // Crista de cristal dentada no topo (estilo "Ice Crystal Cluster" CC0
+  // do 3DAssets.dev / "Crystal Pack" CC0 do iPoly3D): 7 prismas de alturas
+  // diferentes, padrão fixo — a parede lê como geleira, não como caixa.
+  // Sem castShadow nos prismas (são pequenos; a sombra da parede basta).
+  const crestGeos = [
+    sharedGeo('barricade:crestS', () => new THREE.ConeGeometry(0.16, 0.4, 6)),
+    sharedGeo('barricade:crestM', () => new THREE.ConeGeometry(0.2, 0.6, 6)),
+    sharedGeo('barricade:crestL', () => new THREE.ConeGeometry(0.24, 0.8, 6)),
+  ];
+  const crestHeights = [0.6, 0.8, 0.4, 0.8, 0.6, 0.4, 0.6];
+  const crestIdx = [1, 2, 0, 2, 1, 0, 1];
+  for (let i = 0; i < 7; i++) {
+    const shard = new THREE.Mesh(crestGeos[crestIdx[i]], crystalEdgeMat);
+    shard.position.set(-1.2 + i * 0.4, h + crestHeights[i] / 2 - 0.08, 0);
     shard.rotation.y = Math.PI * 0.25;
+    shard.rotation.z = (i % 2 === 0 ? -1 : 1) * 0.06;
     group.add(shard);
   }
 
-  // Compact Floating HP Bar
+  // Espinhos laterais nas pontas das asas.
+  for (const side of [-1, 1]) {
+    const spike = new THREE.Mesh(
+      sharedGeo('barricade:spike', () => new THREE.ConeGeometry(0.14, 0.55, 6)),
+      crystalEdgeMat
+    );
+    spike.position.set(side * 1.38, h * 0.55, -0.28);
+    spike.rotation.z = side * -0.5;
+    spike.rotation.y = Math.PI * 0.25;
+    group.add(spike);
+  }
+
+  // Blocos de gelo na base (pé de geleira).
+  const chunkGeo = sharedGeo('barricade:chunk', () => new THREE.ConeGeometry(0.3, 0.35, 4));
+  for (let i = 0; i < 3; i++) {
+    const chunk = new THREE.Mesh(chunkGeo, crystalEdgeMat);
+    chunk.position.set(-0.9 + i * 0.95, 0.16, 0.22);
+    chunk.rotation.y = Math.PI * 0.25 + i * 0.7;
+    group.add(chunk);
+  }
+
+  // Compact Floating HP Bar (acima da crista de cristal)
   const hpBg = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.5, 0.12),
-    new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide })
+    sharedGeo('barricade:hpBg', () => new THREE.PlaneGeometry(1.5, 0.12)),
+    sharedMat(
+      'barricade:hpBg',
+      () => new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide })
+    )
   );
-  hpBg.position.set(0, h + 0.52, 0);
+  hpBg.position.set(0, h + 0.98, 0);
   const hpBarFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.44, 0.08),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+    sharedGeo('barricade:hpFill', () => new THREE.PlaneGeometry(1.44, 0.08)),
+    sharedMat(
+      'barricade:hpFill',
+      () => new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+    )
   );
-  hpBarFill.position.set(0, h + 0.52, 0.01);
+  hpBarFill.position.set(0, h + 0.98, 0.01);
   group.add(hpBg, hpBarFill);
 
   return { group, hpBarFill, skin: b.skin, spawnedAt: performance.now() };
@@ -3299,36 +3704,6 @@ export function isAirplaneGlbReady(): boolean {
   return airplaneTemplate !== null;
 }
 
-// Rifle GLB (Robin Lamb, CC0): usa só a malha "Gun" (as mãos ficam de fora,
-// o personagem já tem as dele). Escala e posição alinhadas ao M416 procedural:
-// cano em -Z, coronha em +Z, origem no centro da arma.
-const RIFLE_GLB_SCALE = 0.078;
-let rifleTemplate: THREE.Mesh | null = null;
-let rifleLoadPromise: Promise<THREE.Mesh | null> | null = null;
-
-export function isRifleGlbReady(): boolean {
-  return rifleTemplate !== null;
-}
-
-export function loadRifleGlb(): Promise<THREE.Mesh | null> {
-  if (rifleTemplate) return Promise.resolve(rifleTemplate);
-  if (!rifleLoadPromise) {
-    rifleLoadPromise = new GLTFLoader()
-      .loadAsync('/rifle.glb')
-      .then((g) => {
-        const gun = g.scene.getObjectByName('Gun') as THREE.Mesh | undefined;
-        rifleTemplate = gun ?? null;
-        return rifleTemplate;
-      })
-      .catch((err) => {
-        console.warn('[Apex] rifle.glb não carregou — arma procedural mantida', err);
-        rifleLoadPromise = null;
-        return null;
-      });
-  }
-  return rifleLoadPromise;
-}
-
 export function loadAirplaneGlb(): Promise<THREE.Group | null> {
   if (airplaneTemplate) return Promise.resolve(airplaneTemplate);
   if (!airplaneLoadPromise) {
@@ -3345,6 +3720,193 @@ export function loadAirplaneGlb(): Promise<THREE.Group | null> {
       });
   }
   return airplaneLoadPromise;
+}
+
+// --- BASE AÉREA / AEROPORTO MILITAR (2026-12-10) ---------------------------
+// GLB: "Military Airfield" by vinish.dev
+// (https://vinish.dev/free-3d-models/, military-airfield.glb, CC BY 4.0),
+// enviado pelo Gilberto. Kit completo de 200×200 m num só arquivo (7 MB):
+// pista, 2 hangares, torre de controle, 5 jatos, avião de carga, 2 abrigos
+// de aeronave, caminhões, tanques de combustível, mastro de radar, torres
+// de vigia, cerca e luzes de pista. No jogo entra em escala 0,45 (90×90 m)
+// como marco "Base Aérea" na Ilha Aurora e no Cânion Rubro (ver worldData.ts
+// e structures.ts). Sem o GLB (404 no GitHub), fica só o pátio procedural
+// (laje + pista) — o jogo não trava (mesmo padrão do avião).
+export const AIRFIELD_GLB_SCALE = 0.45;
+
+let airfieldTemplate: THREE.Group | null = null;
+let airfieldLoadPromise: Promise<THREE.Group | null> | null = null;
+
+export function isAirfieldGlbReady(): boolean {
+  return airfieldTemplate !== null;
+}
+
+export function loadAirfieldGlb(): Promise<THREE.Group | null> {
+  if (airfieldTemplate) return Promise.resolve(airfieldTemplate);
+  if (!airfieldLoadPromise) {
+    airfieldLoadPromise = new GLTFLoader()
+      .loadAsync('/military-airfield.glb')
+      .then((g) => {
+        airfieldTemplate = g.scene;
+        return airfieldTemplate;
+      })
+      .catch((err) => {
+        console.warn('[Apex] military-airfield.glb não carregou — pátio procedural mantido', err);
+        airfieldLoadPromise = null;
+        return null;
+      });
+  }
+  return airfieldLoadPromise;
+}
+
+/** Cópia do aeroporto (o template é compartilhado entre Ilha e Cânion). */
+export function cloneAirfieldGlb(): THREE.Group | null {
+  if (!airfieldTemplate) return null;
+  const clone = airfieldTemplate.clone(true);
+  clone.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return clone;
+}
+
+// Pintura APEX DROP BR do avião: textura desenhada por código (mesma técnica
+// do emblema do peito / Gelo Mestre) — nome do jogo em âmbar/laranja com
+// contorno escuro, sobre fundo transparente. Vai no leme e nas laterais da
+// fuselagem (2 lados) e no piso da rampa traseira.
+let airplaneLiveryTexture: THREE.CanvasTexture | null = null;
+function makeAirplaneLiveryTexture(): THREE.CanvasTexture {
+  if (airplaneLiveryTexture) return airplaneLiveryTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 1024, 256);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const grad = ctx.createLinearGradient(0, 40, 0, 216);
+  grad.addColorStop(0, '#fde68a');
+  grad.addColorStop(0.45, '#f59e0b');
+  grad.addColorStop(1, '#ea580c');
+  ctx.font = 'italic 900 148px Arial, sans-serif';
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = 'rgba(12,10,9,0.92)';
+  ctx.lineJoin = 'round';
+  ctx.strokeText('APEX DROP BR', 512, 128);
+  ctx.fillStyle = grad;
+  ctx.fillText('APEX DROP BR', 512, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  airplaneLiveryTexture = tex;
+  return tex;
+}
+
+// Adesivo com o nome do jogo nos 2 lados (leme ou fuselagem): o plano fica
+// de frente para ±X; o texto lê certo dos dois lados (verificado pela
+// rotação: +X lê para -Z, -X lê para +Z, que é a direita de quem olha).
+function addLiveryDecal(body: THREE.Group, x: number, y: number, z: number, w: number, h: number): void {
+  const tex = makeAirplaneLiveryTexture();
+  for (const side of [-1, 1]) {
+    const decal = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+    );
+    decal.position.set(side * x, y, z);
+    decal.rotation.y = (side * Math.PI) / 2;
+    body.add(decal);
+  }
+}
+
+// Luzes de navegação nas pontas das asas (padrão aeronáutico: esquerda
+// vermelha, direita verde) — o avião fica visível de longe no céu.
+function addWingtipNavLights(body: THREE.Group, x: number, y: number, z: number): void {
+  for (const side of [-1, 1]) {
+    const color = side > 0 ? 0xef4444 : 0x22c55e;
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.17, 8, 8),
+      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2 })
+    );
+    lamp.position.set(side * x, y, z);
+    body.add(lamp);
+  }
+}
+
+// Rampa traseira aberta (estilo cargueiro / Blood Strike): moldura da
+// abertura na traseira + "buraco" escuro por onde pulam + piso inclinado
+// descendo para trás + corrimãos com luz âmbar + nome do jogo pintado no
+// piso (lê-se da câmera atrás do avião). `ramp` usa as coordenadas locais
+// do `body` do avião (nariz em +Z, cauda em tailZ).
+function addAirplaneRearRamp(body: THREE.Group, ramp: AirplaneRamp, width: number): void {
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55, metalness: 0.5 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.85, metalness: 0.25 });
+  const amberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.6, roughness: 0.4 });
+  const run = ramp.tailZ - ramp.endZ; // > 0 (para trás)
+  const drop = ramp.topY - ramp.endY; // > 0 (para baixo)
+  const len = Math.hypot(run, drop);
+  const slope = Math.atan2(drop, run);
+  const midZ = (ramp.tailZ + ramp.endZ) / 2;
+  const midY = (ramp.topY + ramp.endY) / 2;
+
+  // Moldura da abertura: 4 cantoneiras ao redor do buraco escuro.
+  const frameT = 0.28;
+  const ow = width - 0.6;
+  const oh = 2.9;
+  const cy = ramp.topY + 1.2;
+  const fz = ramp.tailZ - 0.12;
+  const mk = (w: number, h: number, x: number, y: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.32), darkMat);
+    m.position.set(x, y, fz);
+    body.add(m);
+  };
+  mk(ow + frameT * 2, frameT, 0, cy + oh / 2 + frameT / 2); // topo
+  mk(ow + frameT * 2, frameT, 0, cy - oh / 2 - frameT / 2); // base
+  mk(frameT, oh, -(ow / 2 + frameT / 2), cy); // esquerda
+  mk(frameT, oh, ow / 2 + frameT / 2, cy); // direita
+  const hole = new THREE.Mesh(
+    new THREE.PlaneGeometry(ow, oh),
+    new THREE.MeshBasicMaterial({ color: 0x020617, side: THREE.DoubleSide })
+  );
+  hole.position.set(0, cy, fz - 0.25);
+  body.add(hole);
+
+  // Piso da rampa (inclinado: alto na traseira, baixo na ponta).
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(width, 0.22, len), floorMat);
+  floor.position.set(0, midY, midZ);
+  floor.rotation.x = -slope;
+  floor.receiveShadow = true;
+  body.add(floor);
+
+  // Corrimãos laterais + faixa âmbar nas bordas.
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, len), darkMat);
+    rail.position.set(side * (width / 2 - 0.07), midY + 0.45, midZ);
+    rail.rotation.x = -slope;
+    body.add(rail);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, len), amberMat);
+    strip.position.set(side * (width / 2 - 0.07), midY + 0.95, midZ);
+    strip.rotation.x = -slope;
+    body.add(strip);
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 2.4 })
+    );
+    lamp.position.set(side * (width / 2 - 0.2), ramp.endY + 0.35, ramp.endZ + 0.3);
+    body.add(lamp);
+  }
+
+  // Nome do jogo pintado no piso da rampa (lê-se de trás, da câmera do avião).
+  const tex = makeAirplaneLiveryTexture();
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.2, 1.3),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+  );
+  label.position.set(0, midY + 0.14, midZ);
+  label.rotation.x = -Math.PI / 2 - slope; // deitado sobre o piso inclinado
+  label.rotateZ(Math.PI); // topo do texto para o nariz (lê certo de trás)
+  body.add(label);
 }
 
 /** Avião procedural (fallback): jato comercial com fuselagem, asas, cauda e 2 motores. */
@@ -3425,7 +3987,14 @@ function createProceduralAirplane(): AirplaneRig {
   );
   beacon.position.set(0, 1.9, -9.6);
   body.add(beacon);
-  return { group, body, beacon };
+  // Pintura APEX DROP BR (laterais da fuselagem + leme) + luzes de navegação
+  // nas pontas das asas + rampa traseira aberta (cauda em z≈-11.7).
+  addLiveryDecal(body, 1.58, 0.25, 2, 9, 1.3);
+  addLiveryDecal(body, 0.18, 2.6, -10.6, 2.8, 1.0);
+  addWingtipNavLights(body, 11.55, -0.35, -1.8);
+  const ramp: AirplaneRamp = { tailZ: -11.7, topY: -1.2, endZ: -19, endY: -3.4 };
+  addAirplaneRearRamp(body, ramp, 4.4);
+  return { group, body, beacon, ramp };
 }
 
 export function createAirplaneModel(): AirplaneRig {
@@ -3455,7 +4024,16 @@ export function createAirplaneModel(): AirplaneRig {
     );
     beacon.position.set(0, 1.9, -9.6);
     body.add(beacon);
-    return { group, body, beacon, glb: true };
+    // Pintura APEX DROP BR no leme (2 lados) + luzes de navegação nas pontas
+    // das asas + rampa traseira aberta. O GLB normalizado tem ~26 m de
+    // comprimento: cauda em z=-13, leme em z≈-10, pontas das asas em x≈±12.4.
+    // (Medidas conferidas no arquivo GLB: leme fino em x≈0, y 0.7..4.5 m,
+    // z -12.6..-7.5 m; asa em y≈-0.5 m, z≈-1.9 m.)
+    addLiveryDecal(body, 0.35, 2.6, -10.05, 3.6, 0.9);
+    addWingtipNavLights(body, 12.35, -0.5, -1.9);
+    const ramp: AirplaneRamp = { tailZ: -13, topY: -3.6, endZ: -20.5, endY: -5.9 };
+    addAirplaneRearRamp(body, ramp, 3.4);
+    return { group, body, beacon, glb: true, ramp };
   }
   return createProceduralAirplane();
 }

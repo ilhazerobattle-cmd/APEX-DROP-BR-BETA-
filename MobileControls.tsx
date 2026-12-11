@@ -234,7 +234,14 @@ export function MobileControls({
   const joyActive = Math.hypot(knob.x, knob.y) > 4;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 touch-none select-none">
+    // z-10 (não z-30): a camada de "olhar" em tela cheia ficava POR CIMA
+    // dos botões do GameHud (Configuração, Sair, microfone, slots de arma),
+    // que vivem em z-30 dentro do mesmo contexto — no celular nenhum deles
+    // recebia o toque. Abaixo do HUD, a mira por arrastar continua
+    // funcionando (o canvas fica abaixo) e os botões deste painel
+    // (joystick, tiro, pular...) continuam clicáveis porque o GameHud
+    // fora os botões é pointer-events-none.
+    <div className="pointer-events-none absolute inset-0 z-10 touch-none select-none">
       {/* Free-touch camera look zone anywhere behind custom HUD buttons */}
       <div
         className="pointer-events-auto absolute inset-0 z-0 touch-none select-none"
@@ -289,63 +296,31 @@ export function MobileControls({
         </div>
       </div>
 
-      {hud.dropPhase !== 'landed' ? (
-        hud.dropPhase === 'plane' ? (
-          // Botão GRANDE de pular no avião (2026-12-09): antes, no celular,
-          // não existia NENHUM botão de pulo na área do polegar durante o
-          // avião — só um botão minúsculo no altímetro no topo da tela.
-          <button
-            type="button"
-            style={{
-              ...posStyle('jump'),
-              backgroundColor: accentHex,
-            }}
-            onTouchStart={(e) => e.stopPropagation()}
-            onTouchMove={(e) => e.stopPropagation()}
-            onTouchEnd={(e) => e.stopPropagation()}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              engine?.jumpFromPlane();
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              engine?.jumpFromPlane();
-            }}
-            className="clip-hud-chamfer pointer-events-auto absolute z-20 flex h-20 w-20 flex-col items-center justify-center gap-0.5 font-display text-slate-950 shadow-xl active:scale-95 touch-none select-none cursor-pointer animate-pulse"
-          >
-            <ArrowUp className="h-7 w-7" />
-            <span className="text-sm font-extrabold tracking-wider leading-none">PULAR</span>
-            <span className="text-[9px] font-bold tracking-wider leading-none opacity-80">DO AVIÃO</span>
-          </button>
-        ) : (
-          hud.dropPhase === 'skydive' && (
-            <button
-              type="button"
-              style={{
-                ...posStyle('jump'),
-                backgroundColor: accentHex,
-              }}
-              onTouchStart={(e) => e.stopPropagation()}
-              onTouchMove={(e) => e.stopPropagation()}
-              onTouchEnd={(e) => e.stopPropagation()}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                engine?.openParachute();
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                engine?.openParachute();
-              }}
-              className="clip-hud-chamfer pointer-events-auto absolute z-20 flex h-12 items-center gap-1.5 px-5 font-display text-xs font-extrabold tracking-wider text-slate-950 shadow-xl active:scale-95 touch-none select-none cursor-pointer whitespace-nowrap"
-            >
-              <Wind className="h-4 w-4" />
-              <span>PARAQUEDAS</span>
-            </button>
-          )
-        )
-      ) : hud.inVehicleId ? (
+      {hud.dropPhase === 'skydive' ? (
+        <button
+          type="button"
+          style={{
+            ...posStyle('jump'),
+            backgroundColor: accentHex,
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            engine?.openParachute();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            engine?.openParachute();
+          }}
+          className="clip-hud-chamfer pointer-events-auto absolute z-20 flex h-12 items-center gap-1.5 px-5 font-display text-xs font-extrabold tracking-wider text-slate-950 shadow-xl active:scale-95 touch-none select-none cursor-pointer whitespace-nowrap"
+        >
+          <Wind className="h-4 w-4" />
+          <span>PARAQUEDAS</span>
+        </button>
+      ) : hud.dropPhase !== 'landed' ? null : hud.inVehicleId ? (
         <button
           type="button"
           style={posStyle('exitVehicle')}

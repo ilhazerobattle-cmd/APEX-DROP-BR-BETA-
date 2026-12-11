@@ -543,7 +543,7 @@ export function GameHud({
         />
       )}
 
-      {/* Octagonal Aerospace Radar + Voice Call Bar */}
+      {/* Circular Radar + Voice Call Bar */}
       {isMobileHud ? (
         <>
           <div
@@ -568,7 +568,7 @@ export function GameHud({
       {/* Top-Center: Integrated Valkyrie Visor Telemetry Bar + Faded Bearing Compass */}
       <div className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 z-30 flex flex-col items-center gap-1">
         <div
-          className="clip-hud-topbar pointer-events-auto flex items-center gap-2.5 sm:gap-4 border-b border-x border-white/15 bg-[#070a10]/86 px-5 sm:px-7 py-1 shadow-[0_6px_22px_rgba(0,0,0,0.55)] backdrop-blur-md touch-none"
+          className="clip-hud-topbar pointer-events-auto flex items-center gap-3 sm:gap-5 border-b border-x border-white/15 bg-[#070a10]/86 px-5 sm:px-8 py-1.5 shadow-[0_6px_22px_rgba(0,0,0,0.55)] backdrop-blur-md touch-none"
           style={{ borderBottomColor: `${accent}88` }}
         >
           <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-display font-bold text-white">
@@ -754,7 +754,7 @@ export function GameHud({
       </div>
 
       {/* Top-Right: Chamfered Action Controls, Settings Drawer & Stylized Kill Feed */}
-      <div className="pointer-events-none absolute right-2 sm:right-3 top-2 sm:top-3 z-30 flex flex-col items-end gap-1.5">
+      <div className="pointer-events-none absolute right-2 sm:right-3 top-2 sm:top-3 z-30 flex flex-col items-end gap-2">
         <div className="pointer-events-auto flex items-center gap-1 touch-none">
           {isMobileHud && (
             <button
@@ -1129,7 +1129,7 @@ export function GameHud({
 
       {/* Aerospace Drop Altimeter during Parachute Descent */}
       {hud.alive && hud.phase === 'active' && hud.dropPhase !== 'landed' && (
-        <div className="pointer-events-none absolute left-1/2 top-24 sm:top-28 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5">
+        <div className="pointer-events-none absolute left-1/2 top-28 sm:top-32 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5">
           <div className="clip-hud-chamfer pointer-events-auto flex items-center gap-3.5 border border-white/18 bg-[#070a10]/88 px-4 py-2 shadow-2xl backdrop-blur-md">
             <Wind
               className="h-4.5 w-4.5 shrink-0"
@@ -1138,11 +1138,9 @@ export function GameHud({
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2.5 text-[11px] font-display font-bold tracking-wider text-white">
                 <span style={{ color: hud.dropPhase === 'skydive' ? accent : '#34d399' }}>
-                  {hud.dropPhase === 'plane'
-                    ? 'NO AVIÃO'
-                    : hud.dropPhase === 'skydive'
-                      ? 'QUEDA LIVRE'
-                      : 'PARAQUEDAS ABERTO'}
+                  {hud.dropPhase === 'skydive'
+                    ? 'QUEDA LIVRE'
+                    : 'PARAQUEDAS ABERTO'}
                 </span>
                 <span className="font-mono-hud text-white">{hud.altitude}m</span>
                 <span className="font-mono-hud text-slate-400">{hud.dropSpeedKmh} km/h</span>
@@ -1157,25 +1155,7 @@ export function GameHud({
                 />
               </div>
             </div>
-            {hud.dropPhase === 'plane' ? (
-              <button
-                type="button"
-                onTouchStart={(e) => e.stopPropagation()}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  engine?.jumpFromPlane();
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  engine?.jumpFromPlane();
-                }}
-                style={{ backgroundColor: accent }}
-                className="clip-hud-chamfer-sm px-5 py-2.5 font-display text-sm font-extrabold tracking-wider text-slate-950 transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap touch-none animate-pulse"
-              >
-                [{keyJump}] PULAR ✈
-              </button>
-            ) : hud.dropPhase === 'skydive' ? (
+            {hud.dropPhase === 'skydive' ? (
               <button
                 type="button"
                 onTouchStart={(e) => e.stopPropagation()}
@@ -1192,11 +1172,9 @@ export function GameHud({
             ) : null}
           </div>
           <div className="text-[10px] font-medium text-slate-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-            {hud.dropPhase === 'plane'
-              ? 'Espaço / PULAR para saltar do avião · Pulo automático no fim da rota'
-              : hud.dropPhase === 'skydive'
-                ? 'WASD / Analógico para direcionar · Abre automático aos 28m'
-                : 'Plane até um local seguro · W acelera · S freia'}
+            {hud.dropPhase === 'skydive'
+              ? 'WASD / Analógico para direcionar · Abre automático aos 20m'
+              : 'Plane até um local seguro · W acelera · S freia'}
           </div>
         </div>
       )}
@@ -1304,7 +1282,7 @@ export function GameHud({
             className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 touch-none"
             onTouchStart={(e) => e.stopPropagation()}
           >
-            <div className="clip-hud-chamfer flex items-center gap-1 border border-white/14 bg-[#070a10]/82 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-md">
+            <div className="clip-hud-chamfer flex items-center gap-2 border border-white/14 bg-[#070a10]/82 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.55)] backdrop-blur-md">
               {gadgetTiles}
             </div>
           </div>
@@ -1346,9 +1324,43 @@ export function GameHud({
                 </div>
               )}
 
-              {/* Dual Weapon Cards */}
-              {hud.weapons.slice(0, 2).map((w, idx) => {
+              {/* Dual Weapon Cards — estilo Free Fire: os 2 slots sempre
+                  aparecem; slot vazio mostra SEM ARMA até pegar uma arma */}
+              {[0, 1].map((idx) => {
+                const w = hud.weapons[idx];
                 const isActive = hud.activeSlot === idx;
+                if (!w) {
+                  return (
+                    <button
+                      key={`empty_${idx}`}
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        engine?.triggerAction(idx === 0 ? 'slot0' : 'slot1');
+                      }}
+                      className={`clip-hud-chamfer-sm flex flex-col justify-between border border-dashed border-white/25 bg-[#0b1018]/60 px-2.5 py-1 text-left transition-all cursor-pointer min-w-[106px] ${
+                        isActive ? 'opacity-100' : 'opacity-55 hover:opacity-90'
+                      }`}
+                      style={isActive ? { borderColor: accent } : undefined}
+                    >
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span className="font-display text-[10px] font-bold tracking-wider text-slate-400">
+                          SLOT {idx + 1}
+                        </span>
+                        <span className="font-mono-hud text-[9px] text-slate-500">
+                          [{idx + 1}]
+                        </span>
+                      </div>
+                      <div className="my-0.5 flex items-center justify-center py-1">
+                        <span className="font-mono-hud text-[9px] font-bold tracking-wider text-slate-500">
+                          SEM ARMA
+                        </span>
+                      </div>
+                      <div className="h-[2.5px] w-full overflow-hidden bg-white/12" />
+                    </button>
+                  );
+                }
                 const spec = WEAPONS[w.weaponId];
                 const ammoPct = Math.max(0, Math.min(100, (w.ammo / Math.max(1, spec.magSize)) * 100));
                 const lowAmmo = w.ammo <= Math.max(2, Math.floor(spec.magSize * 0.25));
@@ -1430,7 +1442,7 @@ export function GameHud({
             />
           )}
 
-          <div className="clip-hud-chamfer flex items-center gap-1.5 border border-white/15 bg-[#070a10]/88 px-2.5 py-1.5 shadow-2xl backdrop-blur-md overflow-x-auto max-w-[95vw]">
+          <div className="clip-hud-chamfer flex items-center gap-2 border border-white/15 bg-[#070a10]/88 px-3 py-2 shadow-2xl backdrop-blur-md overflow-x-auto max-w-[95vw]">
             <SegmentedVitals
               hud={hud}
               evoSpec={evoSpec}
@@ -1444,10 +1456,42 @@ export function GameHud({
 
             <div className="h-7 w-px bg-white/12 shrink-0" />
 
-            {/* Compact Dual Weapon Slots */}
+            {/* Compact Dual Weapon Slots — estilo Free Fire: os 2 slots
+                sempre aparecem; slot vazio mostra SEM ARMA */}
             <div className="flex items-center gap-1 shrink-0">
-              {hud.weapons.slice(0, 2).map((w, idx) => {
+              {[0, 1].map((idx) => {
+                const w = hud.weapons[idx];
                 const isActive = hud.activeSlot === idx;
+                if (!w) {
+                  return (
+                    <button
+                      key={`empty_${idx}`}
+                      type="button"
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        engine?.triggerAction(idx === 0 ? 'slot0' : 'slot1');
+                      }}
+                      className={`clip-hud-chamfer-sm flex flex-col items-start border border-dashed border-white/25 bg-[#0d131d]/70 px-2 py-0.5 text-left transition-all cursor-pointer whitespace-nowrap touch-none ${
+                        isActive ? 'opacity-100' : 'opacity-55'
+                      }`}
+                      style={isActive ? { borderColor: accent } : undefined}
+                    >
+                      <div className="flex items-center gap-1">
+                        <span className="font-display text-[9px] font-bold text-slate-400">
+                          SLOT {idx + 1}
+                        </span>
+                        <span className="font-mono-hud text-[8px] text-slate-500">
+                          {idx + 1}
+                        </span>
+                      </div>
+                      <div className="font-mono-hud text-[9px] leading-tight font-bold text-slate-500">
+                        SEM ARMA
+                      </div>
+                    </button>
+                  );
+                }
                 const spec = WEAPONS[w.weaponId];
                 return (
                   <button

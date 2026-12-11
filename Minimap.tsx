@@ -17,7 +17,7 @@ export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
     if (!ctx) return;
 
     const size = canvas.width;
-    const worldSpan = 420; // -210..+210
+    const worldSpan = 500; // -250..+250 (mapa ampliado 2026-12-09, raio 250)
     const scale = size / worldSpan;
     const nowSec = performance.now() * 0.001;
     const toPx = (wx: number, wz: number): [number, number] => [
@@ -44,7 +44,7 @@ export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
 
     // Island / canyon landmass circle
     ctx.beginPath();
-    ctx.arc(size * 0.5, size * 0.5, 194 * scale, 0, Math.PI * 2);
+    ctx.arc(size * 0.5, size * 0.5, 224 * scale, 0, Math.PI * 2);
     ctx.fillStyle = isCanyon ? '#5e3723' : '#1f3624';
     ctx.fill();
     ctx.lineWidth = 1.6;
@@ -346,9 +346,9 @@ export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
 
   return (
     <div className="flex flex-col gap-1">
-      {/* Chamfered Octagonal Radar Housing */}
+      {/* Circular Radar Housing — minimapa redondo, estilo Free Fire */}
       <div
-        className="clip-hud-radar p-[1.5px] shadow-[0_8px_22px_rgba(0,0,0,0.62)]"
+        className="rounded-full overflow-hidden p-[1.5px] shadow-[0_8px_22px_rgba(0,0,0,0.62)]"
         style={{
           background: hud.outsideZone
             ? 'linear-gradient(135deg, #38bdf8, rgba(255,255,255,0.25), #f43f5e)'
@@ -357,12 +357,12 @@ export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
             : `linear-gradient(135deg, ${accentHex}aa, rgba(255,255,255,0.16) 50%, ${accentHex}55)`,
         }}
       >
-        <div className="clip-hud-radar relative bg-[#070a10]/92 p-1 backdrop-blur-md">
+        <div className="rounded-full overflow-hidden relative bg-[#070a10]/92 p-1 backdrop-blur-md">
           <canvas
             ref={canvasRef}
             width={126}
             height={126}
-            className="clip-hud-chamfer block h-22 w-22 sm:h-28 sm:w-28"
+            className="rounded-full block h-22 w-22 sm:h-28 sm:w-28"
           />
 
           {/* Tiny cardinal indicators etched onto radar rim */}

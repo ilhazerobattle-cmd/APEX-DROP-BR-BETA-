@@ -1,3 +1,253 @@
+----------------------------------------------------------------
+SOLDADO DE INFANTARIA + BASE AÉREA + QUEDA NA TERRA (10/12/2026)
+----------------------------------------------------------------
+- SOLDADO DE INFANTARIA é a TERCEIRA opção no Operador (arquivo enviado
+  pelo Gilberto). Paraquedista continua o PADRÃO; Médica de Combate é a
+  segunda opção. Rogue, Soldado (humano), Bárbaro e Mago continuam como
+  opções; os bots continuam de Rogue.
+- Fonte: vinish.dev — "Free Soldier 3D Models",
+  https://vinish.dev/free-3d-models/soldiers
+  (infantry-soldier.glb). Licença CC BY 4.0 — exige crédito ao autor,
+  que está no rodapé do lobby:
+    "Infantry Soldier" by vinish.dev (https://vinish.dev/free-3d-models/),
+    CC BY 4.0
+- Arquivo OBRIGATÓRIO no GitHub (sem ele o personagem não aparece e o
+  lobby mostra o aviso vermelho com o nome do arquivo):
+  public/char-infantry.glb (1.522.552 bytes).
+- O Soldado tem 17 ossos e só os clips Idle/Walk/Run. Mira/agachar/
+  atirar/pular/morrer são procedurais, igual ao Paraquedista e à Médica.
+- BASE AÉREA (Aeroporto Militar) é um marco novo nos DOIS mapas: norte
+  da Ilha Aurora (50, -180) e sul do Cânion Rubro (-60, 180). Pátio
+  aberto de 90x90 m com pista, 2 hangares, torre de controle (10 m),
+  5 jatos, avião de carga, 2 abrigos, tanques e caminhões.
+- Fonte: vinish.dev — "Military Airfield",
+  https://vinish.dev/free-3d-models/
+  (military-airfield.glb). Licença CC BY 4.0 — crédito no rodapé do
+  lobby: "Military Airfield" by vinish.dev, CC BY 4.0.
+- Arquivo OBRIGATÓRIO no GitHub (sem ele fica só o pátio procedural
+  com laje e pista — o jogo não trava, mas o aeroporto não aparece):
+  public/military-airfield.glb (6.995.200 bytes).
+- Os hangares e abrigos são blocos sólidos (não dá para entrar neles —
+  a porta do hangar é só visual); o loot fica no pátio aberto entre as
+  construções: M416, AWM, medkit, colete, gelo, munição e Mira 4x em
+  cada mapa. A Base Aérea NÃO bloqueia a visão dos bots (pátio aberto)
+  e NÃO protege da zona vermelha (céu aberto).
+- QUEDA NA TERRA (pedido do Gilberto: "cair na Terra porque tá caindo
+  na água"): jogador e bots agora nascem e pousam SÓ em terra. Antes o
+  ponto inicial era sorteado em qualquer lugar da rota do avião (que
+  cruza o mar) e o alvo dos bots podia cair na água (o quadrado ±170
+  tem ~20% de água na Ilha; a Ilha tem baías que entram até r ~40 e o
+  Cânion tem o canal do oásis). Agora: o spawn no céu só aceita ponto
+  de terra; o alvo de pouso dos bots só aceita terra; se o bot passar
+  sobre a água no caminho, ele desvia para a terra mais próxima; e o
+  jogador não voa para o mar durante a queda (só na queda — depois de
+  pousar, andar até a água e nadar continua liberado). O airdrop
+  também cai em terra. O avião continua passando ~14 s, a queda é a
+  ~90 m, o paraquedas abre ~20 m e a descida leva ~7 s, como antes.
+
+----------------------------------------------------------------
+PARAQUEDISTA (PADRÃO) + MÉDICA DE COMBATE — VINESH.DEV, CC BY 4.0
+(10/12/2026, escolha do Gilberto na página de prévia)
+----------------------------------------------------------------
+- PARAQUEDISTA é o personagem PADRÃO novo; MÉDICA DE COMBATE é a
+  segunda opção no Operador. Rogue, Soldado (humano), Bárbaro e Mago
+  continuam como opções; os bots continuam de Rogue.
+- Fonte: vinish.dev — "Free Soldier 3D Models",
+  https://vinish.dev/free-3d-models/soldiers
+  (paratrooper.glb e combat-medic.glb). Licença CC BY 4.0 — exige
+  crédito ao autor, que está no rodapé do lobby:
+    "Paratrooper" by vinish.dev (https://vinish.dev/free-3d-models/),
+    CC BY 4.0
+    "Combat Medic" by vinish.dev (https://vinish.dev/free-3d-models/),
+    CC BY 4.0
+- Arquivos OBRIGATÓRIOS no GitHub (sem eles o personagem não aparece
+  e o lobby mostra o aviso vermelho com o nome do arquivo):
+  public/char-paratrooper.glb (1.558.272 bytes) e
+  public/char-medic.glb (1.538.100 bytes).
+- Os dois têm 17 ossos e só os clips Idle/Walk/Run (0 NaN nos tracks,
+  verificado). Mira/agachar/atirar/pular/paraquedas são procedurais
+  (models.ts, kind 'vinish'); mirar/atirar/agachar/morrer com clip de
+  verdade entram depois via Mixamo, como já combinado com o Gilberto.
+- Personagem Mestre (Passe nível 30): o visual Ceifador só existe no
+  Rogue — vestir o Mestre agora também troca o personagem para o
+  Rogue (battlePass.ts), senão o prêmio não apareceria.
+- Se o GLB do Paraquedista/Médica faltar, o jogo mostra o aviso
+  vermelho no lobby com o nome do arquivo (mesmo padrão do Rogue).
+
+----------------------------------------------------------------
+MERGE FINAL (10/12/2026) — DESIGNS DO GITHUB + GELO/HUD/MIRAS JUNTOS
+----------------------------------------------------------------
+- Os dois pacotes (A: armas/carros/estruturas/humano realista; B: gelo
+  cristal, Leve mais leve, Config/Sair/microfone, armas estilo Free
+  Fire, minimapa redondo, miras 1x-6x + AWM 8x, mapa maior) foram
+  mesclados por hunks sobre o zip de 70 arquivos, sem perder nada de
+  nenhum dos dois. Mapa final: Ilha Aurora 43 casas, Cânion Rubro 36
+  casas, loot 175/148, raio 250 m.
+- CORREÇÃO DE LOOT DO CÂNON (merge final): o servidor só tinha o loot
+  da Ilha (LOOT_DEFS) — no Cânion aparecia o loot da Ilha nas
+  coordenadas erradas. Agora o servidor tem CANYON_LOOT_DEFS (148
+  loots cloot_*) e escolhe a lista pelo mapId da sala; altura do chão,
+  linha de visão dos bots e patrulha de loot também passaram a usar o
+  mapa certo. Na Ilha nada mudou (mesmo comportamento de antes).
+- Arquivos que mudaram neste merge final (15): App.tsx, GameHud.tsx,
+  KillOverlay.tsx, Minimap.tsx, MobileControls.tsx, ScopeOverlay.tsx,
+  perfTiers.ts, textures.ts, engine.ts, models.ts, protocol.ts,
+  server.js, worldData.ts, terrain.js (regenerado do worldData final),
+  LEIA-ME.txt. Nenhum GLB novo (os 15 do pacote A já estavam no zip).
+  Comandos no Render iguais: Build `npm install --include=dev &&
+  npm run build`, Start `npm start`. Um Manual Deploy no fim.
+- Testado: build OK, / 200, /health ok, /version 931d85ecf8db,
+  vitória Solo #1/31 +45 PR na Ilha E no Cânion (30 abates cada),
+  mãos vazias na queda, 45 miras na Ilha e 39 no Cânion, esportivo
+  e caminhonete nos dois mapas. O visual (humano, armas, carros,
+  casas, gelo cristal) só confirma jogando no celular do Gilberto.
+
+----------------------------------------------------------------
+DESIGNS DO GITHUB: ARMAS, CARROS, ESTRUTURAS, PERSONAGENS E
+ANIMAÇÕES REALISTAS DO HUMANO (09/12/2026)
+----------------------------------------------------------------
+- ARMAS DE VERDADE (Quaternius "50-lowpoly-guns" via
+  Touhid-HZ/shooter-asset-library, GitHub, CC0 1.0): um modelo 3D
+  real por arma — M416 = assaultrifle-1, AKM = assaultrifle-2,
+  AWM = sniperrifle-1, SPAS-12 = shotgun-1, Vector =
+  submachinegun-1, P18C = pistol-1. Aparecem na mão do personagem
+  e no chão como loot (só quando a skin é "clássica"; skins
+  compradas — dourada, ártica etc. — continuam com o modelo
+  procedural, para não sumirem). Se o GLB falhar, volta o modelo
+  procedural (não trava o jogo).
+- CARROS NOVOS (Kenney Car Kit, CC0): sedan, SUV, caminhonete e
+  esportivo substituem os caminhões Kenney antigos nos tipos sedan/
+  suv e entram como 2 tipos novos (sport "Esportivo GT" 12,2 m/s,
+  pickup "Caminhonete" 10,6 m/s, 560 HP). Jipe e moto continuam os
+  de antes. O arquivo public/Textures/colormap.png é OBRIGATÓRIO
+  (sem ele os carros ficam brancos). 2 veículos novos no mapa:
+  esportivo no centro da ilha (40, 26) e caminhonete no norte
+  (-30, -40); no cânion, esportivo (40, -10) e caminhonete
+  (-60, 30).
+- ESTRUTURAS NOVAS (procedural, no estilo dos kits Kenney City
+  Kits / KayKit City Builder Bits / Quaternius Ultimate Buildings,
+  todos CC0 — NÃO são GLB, os pacotes GLB são pesados demais e não
+  têm colisor pronto): Farmácia, Quartel de Bombeiros, Igreja e
+  Torre de Rádio na Ilha Aurora; Farmácia, Bombeiros e Igreja no
+  Cânion Rubro. Cada uma com detalhe próprio (cruz verde, porta de
+  garagem vermelha, torre de sino, mastro com luz). Loot novo
+  dentro delas (+10 na ilha, +6 no cânion).
+- PERSONAGENS (opções no Operador — o padrão AGORA é o Paraquedista,
+  vinish.dev CC BY 4.0, escolha do Gilberto na prévia em 10/12/2026;
+  ver o topo deste LEIA-ME): Soldado humano realista (char-human.glb,
+  MakeHuman/MPFB 2, CC0 — homem de 1,99 m, pele/rosto realista, terno
+  tático preto pintado na textura), Bárbaro e Mago (KayKit Character
+  Pack Adventures, CC0, ESTILIZADOS low-poly — NÃO são os humanos
+  novos, só opções extras). O Rogue continua como personagem dos bots.
+  Se o arquivo do personagem escolhido faltar, o jogo usa
+  o personagem antigo e o lobby avisa qual arquivo falta.
+- ANIMAÇÕES REALISTAS DO HUMANO (Mixamo, Adobe — dataset
+  tanish434/Mixamo-Animations-Characters no Hugging Face, espelho
+  da biblioteca Mixamo; GRÁTIS para uso em jogos, NÃO é CC0):
+  retargetadas para o rig MakeHuman e exportadas em
+  public/char-human-anims.glb (10 clips, ~1,4 MB — OBRIGATÓRIO
+  subir): rifle_idle (parado segurando o fuzil), aim (mirar),
+  shoot (atirar), reload (recarregar), crouch_idle e crouch_walk
+  (agachado parado/andando), jump (pular), fall (cair), dodge
+  (desviar/rolar) e death (morrer). A textura do humano ESTÁ
+  presente e válida (PNG 1024² embutido no GLB — o aviso
+  "map:false" só aparece no Node, no navegador carrega normal).
+  Sem o char-human-anims.glb o humano fica só com idle/walk/run/
+  wave do vsim e a mira/agachar ficam procedurais (não trava).
+  Death está no arquivo mas o jogo esconde o corpo ao morrer —
+  a animação de morte ainda não aparece na tela (falta manter o
+  corpo visível ~3 s após a morte; mudança no engine, pendente).
+- Arquivos novos (OBRIGATÓRIOS subir): public/char-human.glb,
+  public/char-human-anims.glb, public/char-barbarian.glb,
+  public/char-mage.glb, public/weapon-rifle-m416.glb,
+  public/weapon-rifle-akm.glb, public/weapon-sniper-awm.glb,
+  public/weapon-shotgun-spas12.glb, public/weapon-smg-vector.glb,
+  public/weapon-pistol-p18c.glb, public/vehicle-sedan.glb,
+  public/vehicle-suv.glb, public/vehicle-pickup.glb,
+  public/vehicle-sport.glb, public/Textures/colormap.png.
+  Arquivos alterados: models.ts, engine.ts, protocol.ts,
+  worldData.ts, terrain.js, server.js, structures.ts,
+  LobbyOverlay.tsx, LEIA-ME.txt.
+NOVO 2026-12-09 — GELO NOVO (CRISTAL) + OTIMIZAÇÃO COMPLETA
+--------------------------------------------------------------------------------
+- GELO NOVO (a pedido do Gilberto — o gelo antigo era "feioso"): a parede
+  de gelo agora é CRISTAL de verdade, não mais um painel chapado com um
+  banner gigante de texto. Textura nova desenhada por código: facetas de
+  cristal (azul profundo embaixo, claro no topo), rachaduras, geada na
+  base e brilhos — inspirada em modelos CC0 de cristal de gelo do GitHub
+  ("Ice Crystal Cluster" no 3DAssets.dev e "Crystal Pack" do iPoly3D).
+  O nome APEX DROP BR continua, mas só num selo pequeno no topo. A foto
+  /apex-drop-ice.jpg NÃO é mais colada no gelo (era ela que deixava o
+  gelo com cara de cartaz); o arquivo continua no jogo como miniatura do
+  mapa no lobby. A parede ganhou crista dentada de cristal no topo,
+  espinhos laterais e blocos de gelo na base. O Gelo Mestre (Passe Nv. 15)
+  continua preto/vermelho, com brasa — mesmo desenho novo, paleta Mestre.
+  Mecânica NÃO mudou: 150 de vida, bloqueia tiro e visão, bots colocam
+  do mesmo jeito, mesma colisão.
+- OTIMIZAÇÃO COMPLETA (por cima dos níveis Leve/Equilibrado/Alto, que
+  continuam): o gelo agora reaproveita geometrias e materiais (antes cada
+  gelo criava 10 geometrias + 4 materiais novos — até 24 gelos = 240
+  geometrias + 96 materiais no meio da partida; agora é quase zero).
+  MSAA (antisserrilhamento) DESLIGADO no nível Leve — é um dos custos
+  mais caros no celular fraco; Médio e Alto mantêm (o Moto G9 é
+  Equilibrado e continua com MSAA). O jogo também não cria mais vetores
+  novos a cada tiro/acerto (menos lixo para o coletor de lixo).
+- OTIMIZAÇÃO PESADA — LEVE MUITO LEVE (reforço do Gilberto: "não travar
+  em nenhum celular"): o Leve agora desenha só ~1/4 dos pixels da tela
+  (resolução 0,50 × DPR 0,55), partículas 0,20×, visão 350 m com névoa
+  2×, props escondidos além de 45 m e LOOT escondido além de 70 m (só o
+  desenho some — pegar loot, minimapa e o aviso "perto" continuam; no
+  Médio o loot some além de 120 m; no Alto nada some). O mundo agora é
+  construído em pedaços (8 casas por quadro): abrir o jogo e entrar na
+  partida não congelam mais a tela — o chão aparece na hora e as casas
+  surgem em ~5 quadros, durante o skydive. No fim da construção, os
+  shaders são pré-compilados (warmup), então a primeira luta não dá
+  aquela travada de compilação. O que mais pesa no celular continua
+  sendo os 31 personagens (cada boneco procedural tem muitas partes) —
+  a solução de verdade para isso é subir o public/rogue-hooded.glb no
+  GitHub (o Rogue é 1 modelo só, bem mais leve que o boneco procedural).
+  Sem ele, o jogo usa o boneco procedural. Não deu para esconder as
+  casas distantes no Leve (a névoa não cobre o suficiente e elas iam
+  aparecer/sumir na cara do jogador) — por isso o corte foi no loot,
+  nos props, nas partículas e na resolução, que não aparecem na tela.
+  Arquivos que mudaram: textures.ts, models.ts, engine.ts, App.tsx,
+  perfTiers.ts, LEIA-ME.txt. Nenhum arquivo novo. Comandos no Render
+  iguais: Build `npm install --include=dev && npm run build`, Start
+  `npm start`. A fluidez de verdade só confirma jogando no celular dele
+  (o teste aqui foi de servidor: partida Solo, 31 jogadores, queda de
+  ~7 s, 9,8 snapshots/s, ~21 KB por snapshot, gelo normal e Mestre
+  aparecendo na partida com 150 de vida máxima).
+
+NOVO 2026-12-09 — QUEDA SEM AVIÃO + MAIS CASAS + DESEMPENHO (LEVE / EQUILIBRADO / ALTO)
+--------------------------------------------------------------------------------
+- QUEDA SEM FASE DE AVIÃO (a pedido do Gilberto — a parte de dentro do avião
+  estava muito bugada): quando a partida começa, o avião vermelho passa
+  voando sobre o mapa (só visual) e jogador + bots JÁ começam em queda livre
+  no céu (skydive, 90 m), espalhados ao longo da rota do avião. Paraquedas
+  abre SOZINHO aos ~20 m do chão e a descida leva ~7 s (igual ao Ilha Zero
+  dele). NÃO tem mais botão PULAR, nem câmera/pose de dentro do avião.
+  Abertura manual do paraquedas continua (Espaço / botão PARAQUEDAS no
+  celular). Airdrop de suprimento continua (avião passa aos ~60 s e ~150 s
+  e solta a caixa). Zona, loot, bots, vitória e recompensa não mudaram.
+- MAIS CASAS (2ª leva, procedurais, sem arquivo novo): Ilha Aurora 21 → 31
+  casas (+10: Vila do Norte, Torre do Farol, Loja Nordeste, Cabana Leste,
+  Galpão Oeste, Posto Sul, Vila Sudeste, Torre Noroeste, Quartel Central,
+  Torre Sudeste) e Cânion Rubro 17 → 25 (+8). Loot: Ilha 73 → 96, Cânion
+  61 → 79, dentro das casas novas. Tudo no chão (pads achatados, sem
+  flutuar), com colisão. terrain.js foi refeito junto — É OBRIGATÓRIO subir
+  junto com worldData.ts, senão as casas novas não assentam no chão.
+- DESEMPENHO (o jogo estava muito lagado no Moto G9 dele): 3 níveis —
+  LEVE (celular fraco: sem sombras, partículas 0,35×, resolução 0,55),
+  EQUILIBRADO / MÉDIO (Moto G9, Snapdragon 662, 4 GB, Adreno 610: sombras
+  1024, partículas 0,70×, resolução 0,78) e ALTO (celular forte: sombras
+  2048, partículas 0,90×, resolução 0,90). O jogo DETECTA sozinho o nível
+  certo pelo processador/RAM/GPU do aparelho (Moto G9 = Equilibrado) e
+  desce sozinho um nível se o FPS cair na partida. Dá para escolher manual
+  no lobby (Leve / Equilibrado / Alto / Auto) e a escolha fica salva no
+  navegador. O gráfico vívido continua no Médio e no Alto. Geometrias e
+  materiais de armas e loots agora são reaproveitados (menos peso na GPU).
+  FPS real só confirma jogando no celular dele.
+
 NOVO 2026-12-09 — RANQUEADA APEX DROP BR + BLUSA MESTRE + ITENS DO PASSE MESTRE
 --------------------------------------------------------------------------------
 - RANQUEADA APEX DROP BR (Temporada 01, contra bots): 7 patentes — Bronze,
@@ -657,3 +907,65 @@ atirar neles também é reduzido — justo dos dois lados.
 Arquivos que mudaram nesta atualização: server.js, protocol.ts,
 engine.ts, HudWidgets.tsx, App.tsx. Comandos no Render iguais:
 Build `npm install --include=dev && npm run build`, Start `npm start`.
+
+----------------------------------------------------------------
+AVIÃO REALISTA + GRÁFICO NOVO + RAMPA TRASEIRA (09/12/2026)
+----------------------------------------------------------------
+- Avião novo: "Red Passenger Airliner" do mint.gg (CC0, uso livre),
+  vermelho, com APEX DROP BR pintado no leme (2 lados) e no piso da
+  rampa traseira + luzes de navegação nas pontas das asas. Substitui o
+  avião antigo (Poly by Google). O MESMO avião serve para a queda
+  inicial e para o avião de suprimento (airdrop).
+- Traseira ABERTA: rampa de cargueiro aberta atrás do avião. O jogador
+  e até 11 bots ficam EM PÉ na rampa, em fila, de costas para a
+  traseira — nada de personagem dentro da fuselagem. A câmera fica
+  atrás da cauda mostrando a rampa e a fila (estilo Blood Strike).
+- Paraquedas igual ao Blood Strike: abre sozinho aos 20 m do chão.
+  Queda livre mais rápida (-16,5 m/s) e paraquedas mais rápido
+  (-8,5 m/s): de 90 m até o chão são ~7 segundos (antes era ~1 min).
+  O botão PULAR / abrir paraquedas continua funcionando para quem
+  quiser pular/abrir antes.
+- Gráfico novo estilo Free Fire: céu "Vibrante" como padrão (sol mais
+  forte, nuvens mais marcadas, exposição 1,03), cores mais vivas
+  (saturação 1,12 no Realista/Ultra/Alto, 1,06 no Médio, sem filtro no
+  Leve), sombras mais suaves (PCFSoft) com GPU real. O Leve continua
+  leve para celular fraco (sem filtro, sem sombra pesada, visão 420 m).
+- Arquivos que mudaram: public/airplane.glb (NOVO, 1,8 MB — OBRIGATÓRIO
+  subir, senão o avião antigo continua), models.ts, engine.ts, server.js,
+  LEIA-ME.txt. Comandos no Render iguais: Build
+  `npm install --include=dev && npm run build`, Start `npm start`.
+  Se o airplane.glb novo não for subido, o jogo usa o avião procedural
+  com a mesma rampa e a mesma pintura (não quebra).
+
+NOVO 2026-12-09 — MIRAS 1x–6x + AWM NO CHÃO + MAPA MAIOR + MAIS CASAS
+--------------------------------------------------------------------------------
+- MIRAS NO CHÃO (a pedido do Gilberto): Mira 1x, Mira 2x, Mira 3x, Mira 4x,
+  Mira 5x, Mira 6x e Mira AWM 8x agora são LOOT no chão, dentro de TODAS as
+  casas dos dois mapas + 6 em campo aberto por mapa. 1x/2x são comuns, 3x/4x
+  incomuns, 5x/6x raras, AWM só no Quartel Norte (ilha) / Forte Rubro
+  (cânion) e no airdrop. Pegar a mira EQUIPA na hora (vale para a arma atual
+  e continua ao trocar de arma); a mira aparece no modelo 3D da arma e o
+  zoom da mira (ADS) muda com ela (1x = 58° de visão, AWM 8x = 13°), com
+  retículo próprio na tela ao mirar. A tecla de trocar mira continua
+  funcionando e o seletor de mira do lobby agora mostra as 9 miras.
+  Design das lunetas inspirado nas miras do GitHub/3DAssets "Mega Weapon
+  Pack" (Rifle Scope 4x/8x) e vinish.dev (CC BY 4.0 — Rifle Scope): tubo,
+  objetiva em sino, torres de ajuste e base de trilho — modelo desenhado
+  por código, nada copiado. Bots não pegam miras (só o jogador).
+- MAPA MAIOR: Ilha Aurora e Cânion Rubro cresceram (raio 218 → 250 m,
+  ~+30% de área): zona inicial 200 → 230 m, rota do avião ±230 → ±265 m,
+  limites de movimento ±204 → ±236 m, minimapa e malha do terreno refeitos
+  para o tamanho novo. A praia da ilha e as falésias do cânion foram
+  empurradas para a borda nova.
+- MAIS CASAS (3ª leva, procedurais, sem arquivo novo): Ilha Aurora 31 → 39
+  casas (+8 no anel novo: Torre Leste, Torre Oeste, Vila Sul, Cabana Norte,
+  Mercado Sudeste, Galpão Sudoeste, Posto Nordeste, Quartel Noroeste) e
+  Cânion Rubro 25 → 33 (+8 no anel novo). Loot: Ilha 96 → 165, Cânion
+  79 → 142 (contando as 45 miras da ilha e 39 do cânion). Tudo no chão
+  (pads achatados, sem flutuar), com colisão. terrain.js foi refeito junto
+  — É OBRIGATÓRIO subir junto com worldData.ts, senão as casas novas não
+  assentam no chão e o servidor usa o terreno velho.
+- Arquivos que mudaram: protocol.ts, worldData.ts, terrain.js (OBRIGATÓRIO),
+  server.js, models.ts, engine.ts, ScopeOverlay.tsx, Minimap.tsx,
+  LEIA-ME.txt. Comandos no Render iguais: Build
+  `npm install --include=dev && npm run build`, Start `npm start`.

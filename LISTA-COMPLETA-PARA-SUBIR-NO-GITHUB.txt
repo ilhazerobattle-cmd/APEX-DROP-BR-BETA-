@@ -1,0 +1,113 @@
+PACOTE NOVO — SOLDADO + AEROPORTO + QUEDA NA TERRA (11/12/2026)
+=========================================================
+Suba ESTES 11 arquivos, separados, um por um, por cima do
+que já está no GitHub, e só depois faça UM Manual Deploy no
+Render. /version novo: 5186eca47a6a (era 1a0d24115398).
+Zip completo: apex-drop-br-plano.zip — 14.953.873 bytes,
+89 arquivos.
+
+ATENÇÃO: este pacote é ADICIONAL ao pacote Paraquedista +
+Médica de Combate (8 arquivos, 10/12/2026 18:13). Se você
+ainda NÃO subiu aqueles 8, suba os 8 PRIMEIRO e depois
+estes 11, tudo antes do mesmo Manual Deploy.
+
+O QUE MUDA NESTE PACOTE:
+- Novo personagem: Soldado de Infantaria (humano realista,
+  vinish.dev, CC BY 4.0) — 3ª opção no Operador. O padrão
+  continua o Paraquedista; Médica continua 2ª opção.
+- Nova estrutura: Base Aérea (Aeroporto Militar, vinish.dev,
+  CC BY 4.0) — Ilha Aurora (50, -180) e Cânion Rubro
+  (-60, 180). Pista + 2 hangares + torre de controle +
+  aviões + caminhões. Hangares são sólidos (não dá para
+  entrar); o loot fica no pátio aberto, com Mira 4x.
+- Queda na TERRA: jogador e bots não caem mais na água.
+  O avião continua ~14 s, queda ~90 m, paraquedas abre
+  ~20 m, ~7 s de descida, mãos vazias, arma só depois de
+  pousar e pegar. Testado: 0/2000 pousos na água.
+
+ARQUIVOS PARA SUBIR — 11 NO TOTAL:
+---------------------------------------------------------
+1.  public/char-infantry.glb — OBRIGATÓRIO (Soldado de
+    Infantaria, 1.522.552 bytes — sem ele o soldado não aparece)
+2.  public/military-airfield.glb — OBRIGATÓRIO (Base Aérea,
+    6.995.200 bytes — sem ele só aparece o pátio de concreto)
+3.  server.js — OBRIGATÓRIO (loot da Base Aérea + queda na terra)
+4.  engine.ts — OBRIGATÓRIO (soldado + queda na terra no cliente)
+5.  models.ts — OBRIGATÓRIO (soldado + aeroporto 3D)
+6.  worldData.ts — OBRIGATÓRIO (Base Aérea nos 2 mapas + terra)
+7.  terrain.js — OBRIGATÓRIO junto com o worldData.ts (regenerado)
+8.  structures.ts — Base Aérea (pátio + GLB)
+9.  protocol.ts — soldado no Operador
+10. LobbyOverlay.tsx — Soldado de Infantaria no Operador
+11. LEIA-ME.txt — informativo (créditos vinish.dev CC BY 4.0)
+
+SITE NO AR:
+https://apex-drop-br-beta.onrender.com
+
+COMANDOS NO RENDER:
+-------------------
+Build Command:
+npm install --include=dev && npm run build
+
+Start Command:
+npm start
+
+=================================================================
+LISTA ANTERIOR — MERGE FINAL (10/12/2026) — para referência
+=================================================================
+LISTA ÚNICA FINAL — APEX DROP BR — PARA SUBIR NO GITHUB
+=========================================================
+Merge final (10/12/2026): designs do GitHub (armas, carros,
+estruturas, humano realista) + gelo cristal, Leve mais leve,
+Config/Sair/microfone, armas estilo Free Fire, minimapa redondo,
+miras 1x-6x + AWM 8x, mapa maior (Ilha 43 casas, Cânion 36,
+loot 175/148, raio 250 m) + correção do loot do Cânion.
+São 33 arquivos no total. Suba TODOS, separados, um por um,
+e só depois faça UM Manual Deploy no Render. Se algum faltar,
+o build quebra (foi o que aconteceu com ranked.ts e
+nickChange.ts). Nada da pasta public pode faltar: sem os GLBs,
+as armas/carros/personagens voltam ao modelo antigo ou somem.
+
+ARQUIVOS PARA SUBIR — 33 NO TOTAL:
+---------------------------------------------------------
+CÓDIGO (18):
+1.  server.js — OBRIGATÓRIO (loot do Cânion por mapa + miras)
+2.  engine.ts — OBRIGATÓRIO (armas GLB + miras + gelo + HUD)
+3.  models.ts — OBRIGATÓRIO (armas GLB + miras + gelo cristal)
+4.  worldData.ts — OBRIGATÓRIO (43/36 casas, loot 175/148)
+5.  terrain.js — OBRIGATÓRIO junto com o worldData.ts (regenerado)
+6.  protocol.ts — miras + personagens
+7.  structures.ts — 7 estruturas novas (farmácia/bombeiros/igreja/rádio)
+8.  LobbyOverlay.tsx — 4 personagens no Operador
+9.  textures.ts — gelo cristal novo
+10. perfTiers.ts — Leve bem mais leve
+11. App.tsx — otimização (construção em pedaços + warmup)
+12. GameHud.tsx — 2 slots de arma estilo Free Fire
+13. Minimap.tsx — minimapa redondo + raio 250 m
+14. MobileControls.tsx — Config/Sair/microfone (z-10)
+15. ScopeOverlay.tsx — miras 1x-6x + AWM 8x
+16. KillOverlay.tsx — HUD da partida
+17. LEIA-ME.txt — informativo
+18. LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt — esta lista
+
+ARQUIVOS NOVOS EM public/ (15 — TODOS OBRIGATÓRIOS):
+19. public/char-human.glb — humano realista (MakeHuman, CC0)
+20. public/char-human-anims.glb — animações do humano (Mixamo)
+21. public/char-barbarian.glb — Bárbaro (opção extra)
+22. public/char-mage.glb — Mago (opção extra)
+23. public/weapon-rifle-m416.glb — M416 3D
+24. public/weapon-rifle-akm.glb — AKM 3D
+25. public/weapon-sniper-awm.glb — AWM 3D
+26. public/weapon-shotgun-spas12.glb — SPAS-12 3D
+27. public/weapon-smg-vector.glb — Vector 3D
+28. public/weapon-pistol-p18c.glb — P18C 3D
+29. public/vehicle-sedan.glb — sedan novo
+30. public/vehicle-suv.glb — SUV novo
+31. public/vehicle-pickup.glb — Caminhonete (novo tipo)
+32. public/vehicle-sport.glb — Esportivo GT (novo tipo)
+33. public/Textures/colormap.png — OBRIGATÓRIO (sem ele os carros ficam brancos)
+
+NÃO subir: o trabalho de animações (hidden_files/animacoes-melhores/
+— ainda sem verificação, entra depois como arquivo único se for
+aprovado). O personagem padrão continua o Rogue — o Gilberto ainda
+não escolheu na prévia; trocar depois é uma linha só.

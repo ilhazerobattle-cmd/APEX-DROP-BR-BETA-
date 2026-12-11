@@ -288,7 +288,39 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   contactShadow.wrapS = THREE.ClampToEdgeWrapping;
   contactShadow.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 12. Crystalline Ice Barricade Textures stamped with "APEX DROP BR"
+  // 12. Gelo cristalino (novo visual 2026-12-09 — pesquisa no GitHub:
+  //    "Ice Crystal Cluster" CC0 no 3DAssets.dev, "Crystal Pack" CC0 do
+  //    iPoly3D no Poly Pizza, e a receita de gelo do shader de tundra do
+  //    MolochDaGod/survival no GitHub — base azul profunda, facetas claras,
+  //    brilho de borda (rim) e especular cristalino. Nada copiado de outro
+  //    jogo: o desenho é por código, só o nome APEX DROP BR é do jogo.
+  //    O visual antigo era um painel chapado com um banner gigante de
+  //    texto (parecia um cartaz — era o "feioso"). Agora o gelo é de fato
+  //    cristal facetado, com o nome só num selo pequeno no topo.
+  //    PRNG com seed fixa: a textura sai idêntica em toda abertura.
+  const mulberry32 = (seed: number) => () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const hexRgb = (hex: string): [number, number, number] => {
+    const h = hex.replace('#', '');
+    return [
+      parseInt(h.slice(0, 2), 16),
+      parseInt(h.slice(2, 4), 16),
+      parseInt(h.slice(4, 6), 16),
+    ];
+  };
+  const mixHex = (a: string, b: string, t: number): string => {
+    const [r1, g1, b1] = hexRgb(a);
+    const [r2, g2, b2] = hexRgb(b);
+    const r = Math.round(r1 + (r2 - r1) * t);
+    const g = Math.round(g1 + (g2 - g1) * t);
+    const bl = Math.round(b1 + (b2 - b1) * t);
+    return `rgb(${r},${g},${bl})`;
+  };
   const makeBarricadeTexture = (
     topHex: string,
     midHex: string,
@@ -299,69 +331,172 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     subtitle = 'BARRICADA DE GELO TÁTICA'
   ): THREE.CanvasTexture => {
     const [bc, bctx] = makeCanvas(512, 256);
-    const grad = bctx.createLinearGradient(0, 0, 512, 256);
+    const rand = mulberry32(1337);
+    // Base: gelo de geleira — claro no topo, profundo embaixo.
+    const grad = bctx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0, topHex);
-    grad.addColorStop(0.5, midHex);
+    grad.addColorStop(0.45, midHex);
     grad.addColorStop(1, botHex);
     bctx.fillStyle = grad;
     bctx.fillRect(0, 0, 512, 256);
 
-    // Translucent frost shards & geometric facets
-    for (let i = 0; i < 42; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 256;
-      const w = 24 + Math.random() * 68;
-      const h = 16 + Math.random() * 56;
-      bctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.16)';
+    // Facetas de cristal: grade com jitter, 2 triângulos por célula, cada
+    // um com um tom entre profundo/claro — é isso que lê como cristal.
+    const cols = 9;
+    const rows = 5;
+    const cw = 512 / cols;
+    const ch = 256 / rows;
+    const pts: [number, number][][] = [];
+    for (let r = 0; r <= rows; r++) {
+      pts[r] = [];
+      for (let c = 0; c <= cols; c++) {
+        const jx = c === 0 || c === cols ? 0 : (rand() - 0.5) * cw * 0.7;
+        const jy = r === 0 || r === rows ? 0 : (rand() - 0.5) * ch * 0.7;
+        pts[r][c] = [c * cw + jx, r * ch + jy];
+      }
+    }
+    const facet = (p1: [number, number], p2: [number, number], p3: [number, number]) => {
+      const cy = (p1[1] + p2[1] + p3[1]) / 3 / 256;
+      const light = rand();
+      // Metade das facetas puxa para o claro (luz), metade para o profundo.
+      const base = light > 0.62 ? mixHex(topHex, midHex, rand() * 0.5) : light > 0.3 ? mixHex(midHex, botHex, rand() * 0.6) : mixHex(botHex, midHex, rand() * 0.45);
+      void cy;
+      bctx.fillStyle = base;
+      bctx.globalAlpha = 0.55 + rand() * 0.4;
       bctx.beginPath();
-      bctx.moveTo(x, y);
-      bctx.lineTo(x + w, y + h * 0.28);
-      bctx.lineTo(x + w * 0.65, y + h);
+      bctx.moveTo(p1[0], p1[1]);
+      bctx.lineTo(p2[0], p2[1]);
+      bctx.lineTo(p3[0], p3[1]);
       bctx.closePath();
       bctx.fill();
+      bctx.globalAlpha = 1;
+      bctx.strokeStyle = 'rgba(255,255,255,0.30)';
+      bctx.lineWidth = 1;
+      bctx.stroke();
+    };
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const a = pts[r][c];
+        const b = pts[r][c + 1];
+        const d = pts[r + 1][c];
+        const e = pts[r + 1][c + 1];
+        facet(a, b, e);
+        facet(a, e, d);
+      }
     }
 
-    // Frost fracture lines
-    bctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    bctx.lineWidth = 1.5;
-    for (let i = 0; i < 16; i++) {
-      const sx = (i * 43) % 512;
-      const sy = (i * 29) % 256;
+    // Brilho diagonal de luz (gloss) — duas faixas suaves.
+    for (const [x0, alpha] of [[90, 0.10], [330, 0.07]] as [number, number][]) {
+      const sheen = bctx.createLinearGradient(x0, 0, x0 + 130, 256);
+      sheen.addColorStop(0, `rgba(255,255,255,0)`);
+      sheen.addColorStop(0.5, `rgba(255,255,255,${alpha})`);
+      sheen.addColorStop(1, `rgba(255,255,255,0)`);
+      bctx.fillStyle = sheen;
+      bctx.fillRect(x0 - 40, 0, 210, 256);
+    }
+
+    // Rachaduras finas de gelo (escuras com filete claro ao lado).
+    for (let i = 0; i < 7; i++) {
+      let x = 20 + rand() * 470;
+      let y = 30 + rand() * 150;
+      bctx.strokeStyle = 'rgba(8,20,40,0.45)';
+      bctx.lineWidth = 1.4;
       bctx.beginPath();
-      bctx.moveTo(sx, sy);
-      bctx.lineTo(sx + 38, sy + 24);
-      bctx.lineTo(sx + 18, sy + 64);
+      bctx.moveTo(x, y);
+      for (let s = 0; s < 3; s++) {
+        x += (rand() - 0.5) * 90;
+        y += 22 + rand() * 26;
+        bctx.lineTo(x, y);
+      }
+      bctx.stroke();
+      bctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      bctx.lineWidth = 1;
       bctx.stroke();
     }
 
-    // Armored Tactical Frame Border
+    // Geada na base: faixa branca suave + manchas.
+    const frost = bctx.createLinearGradient(0, 196, 0, 256);
+    frost.addColorStop(0, 'rgba(255,255,255,0)');
+    frost.addColorStop(1, 'rgba(255,255,255,0.5)');
+    bctx.fillStyle = frost;
+    bctx.fillRect(0, 196, 512, 60);
+    for (let i = 0; i < 10; i++) {
+      const x = rand() * 512;
+      const y = 222 + rand() * 34;
+      const r = 10 + rand() * 26;
+      const g2 = bctx.createRadialGradient(x, y, 1, x, y, r);
+      g2.addColorStop(0, 'rgba(255,255,255,0.4)');
+      g2.addColorStop(1, 'rgba(255,255,255,0)');
+      bctx.fillStyle = g2;
+      bctx.beginPath();
+      bctx.arc(x, y, r, 0, Math.PI * 2);
+      bctx.fill();
+    }
+
+    // Brilhos (glints) — estrelinhas de 4 pontas.
+    for (let i = 0; i < 22; i++) {
+      const x = rand() * 512;
+      const y = rand() * 220;
+      const s = 2 + rand() * 4;
+      const a = 0.35 + rand() * 0.55;
+      bctx.strokeStyle = accentHex;
+      bctx.globalAlpha = a;
+      bctx.lineWidth = 1.2;
+      bctx.beginPath();
+      bctx.moveTo(x - s, y);
+      bctx.lineTo(x + s, y);
+      bctx.moveTo(x, y - s);
+      bctx.lineTo(x, y + s);
+      bctx.stroke();
+      bctx.globalAlpha = 1;
+    }
+
+    // Selo pequeno no topo (o nome continua, mas sem cobrir o gelo):
+    // placa escura translúcida + losango de cristal + "APEX DROP BR".
+    const badgeW = 300;
+    const badgeH = 52;
+    const bx = (512 - badgeW) / 2;
+    const by = 16;
+    bctx.fillStyle = 'rgba(6,12,20,0.62)';
     bctx.strokeStyle = accentHex;
-    bctx.lineWidth = 10;
-    bctx.strokeRect(8, 8, 496, 240);
-    bctx.strokeStyle = 'rgba(255,255,255,0.65)';
     bctx.lineWidth = 2;
-    bctx.strokeRect(18, 18, 476, 220);
-
-    // Center Banner Backing
-    bctx.fillStyle = 'rgba(9, 14, 22, 0.56)';
-    bctx.fillRect(28, 84, 456, 88);
-    bctx.strokeStyle = accentHex;
-    bctx.lineWidth = 3;
-    bctx.strokeRect(28, 84, 456, 88);
-
-    // Crisp "APEX DROP BR" stencil text
-    bctx.textAlign = 'center';
-    bctx.textBaseline = 'middle';
-    bctx.font = '900 48px "Chakra Petch", "Arial Black", sans-serif';
-    bctx.lineWidth = 6;
-    bctx.strokeStyle = strokeHex;
-    bctx.strokeText('APEX DROP BR', 256, 126);
-    bctx.fillStyle = textHex;
-    bctx.fillText('APEX DROP BR', 256, 126);
-
-    bctx.font = '700 14px "Chakra Petch", sans-serif';
+    bctx.beginPath();
+    bctx.roundRect(bx, by, badgeW, badgeH, 8);
+    bctx.fill();
+    bctx.stroke();
+    // Losango de cristal à esquerda do texto.
+    const cx = bx + 26;
+    const cy2 = by + badgeH / 2;
     bctx.fillStyle = accentHex;
-    bctx.fillText(subtitle, 256, 198);
+    bctx.beginPath();
+    bctx.moveTo(cx, cy2 - 13);
+    bctx.lineTo(cx + 9, cy2);
+    bctx.lineTo(cx, cy2 + 13);
+    bctx.lineTo(cx - 9, cy2);
+    bctx.closePath();
+    bctx.fill();
+    bctx.fillStyle = '#ffffff';
+    bctx.beginPath();
+    bctx.moveTo(cx, cy2 - 6);
+    bctx.lineTo(cx + 4, cy2);
+    bctx.lineTo(cx, cy2 + 6);
+    bctx.lineTo(cx - 4, cy2);
+    bctx.closePath();
+    bctx.fill();
+    // Texto do selo (pequeno, sem banner gigante).
+    bctx.textAlign = 'left';
+    bctx.textBaseline = 'middle';
+    bctx.font = '900 27px "Chakra Petch", "Arial Black", sans-serif';
+    bctx.lineWidth = 4;
+    bctx.strokeStyle = strokeHex;
+    bctx.strokeText('APEX DROP BR', bx + 44, cy2 + 1);
+    bctx.fillStyle = textHex;
+    bctx.fillText('APEX DROP BR', bx + 44, cy2 + 1);
+
+    bctx.textAlign = 'center';
+    bctx.font = '700 13px "Chakra Petch", sans-serif';
+    bctx.fillStyle = accentHex;
+    bctx.fillText(subtitle, 256, 84);
 
     const tex = finalizeTexture(bc, maxAnisotropy, 1, 1, true);
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -381,34 +516,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     mestre_ice: makeBarricadeTexture('#ef4444', '#991b1b', '#1a0505', '#fca5a5', '#ffffff', '#450a0a', 'GELO MESTRE'),
   };
 
-  // Modelagem de gelo do Gilberto (2026-12-08): a imagem /apex-drop-ice.jpg
-  // (bloco de gelo "APEX DROP BR" com coroa e paraquedas) é desenhada por
-  // cima da textura procedural da barricada apex_ice — é ELA que aparece
-  // na parede de gelo do jogador E na parede de gelo que os bots levantam
-  // quando levam dano. O desenho procedural continua como fallback até a
-  // imagem carregar (e se ela falhar, a barricada continua com o visual
-  // antigo). Não é um modelo 3D reconstruído: é a imagem como textura.
-  {
-    const apexTex = barricades.apex_ice;
-    const apexCanvas = apexTex.image as HTMLCanvasElement;
-    if (typeof Image !== 'undefined' && apexCanvas?.getContext) {
-      const img = new Image();
-      img.onload = () => {
-        const ctx = apexCanvas.getContext('2d');
-        if (!ctx) return;
-        // Recorte "cover" 2:1 para não esticar a imagem no painel 512x256.
-        const sw = img.naturalWidth, sh = img.naturalHeight;
-        const targetRatio = apexCanvas.width / apexCanvas.height;
-        const srcRatio = sw / sh;
-        let sx = 0, sy = 0, sW = sw, sH = sh;
-        if (srcRatio > targetRatio) { sW = sh * targetRatio; sx = (sw - sW) / 2; }
-        else { sH = sw / targetRatio; sy = (sh - sH) / 2; }
-        ctx.drawImage(img, sx, sy, sW, sH, 0, 0, apexCanvas.width, apexCanvas.height);
-        apexTex.needsUpdate = true;
-      };
-      img.src = '/apex-drop-ice.jpg';
-    }
-  }
+  // A imagem /apex-drop-ice.jpg NÃO é mais colada por cima da textura da
+  // barricada: ela é uma foto chapada e era ela que deixava o gelo com
+  // cara de cartaz ("feioso"). O gelo agora é o cristal desenhado acima.
+  // O arquivo continua no public/ — ele é a miniatura do mapa no lobby.
 
   return {
     asphalt,

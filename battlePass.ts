@@ -193,6 +193,12 @@ export const PASS_COSMETICS: PassCosmeticEntry[] = [
     previewHex: '#1a0505',
     accentHex: '#ef4444',
     patch: {
+      // O visual Mestre (Ceifador) só existe no Rogue (models.ts:
+      // isMestre = id === 'rogue' && outfitTheme === 'mestre') — por
+      // isso vestir o Mestre também troca o personagem para o Rogue,
+      // senão o prêmio do Passe nível 30 não apareceria com o novo
+      // padrão (Paraquedista).
+      characterGlb: 'rogue',
       outfitTheme: 'mestre',
       helmetStyle: 'comms_cap',
       helmetColor: '#1a0505',

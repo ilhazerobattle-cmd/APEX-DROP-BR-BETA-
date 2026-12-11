@@ -109,7 +109,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
 };
 
-export type VehicleType = 'suv' | 'sedan' | 'buggy' | 'jeep';
+export type VehicleType = 'suv' | 'sedan' | 'buggy' | 'jeep' | 'sport' | 'pickup';
 
 export interface VehicleSpec {
   type: VehicleType;
@@ -167,6 +167,31 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     length: 4.1,
     width: 2.0,
     primaryColor: 0x475569,
+  },
+  // Novos veículos (2026-12-09, Kenney Car Kit 3.1, CC0 — ver models.ts):
+  // 'sport' = sedan esportivo com aerofólio, o mais rápido do jogo;
+  // 'pickup' = caminhonete, blindagem média.
+  sport: {
+    type: 'sport',
+    name: 'Esportivo GT',
+    maxSpeed: 12.2,
+    accel: 9.4,
+    turnSpeed: 2.6,
+    maxHp: 380,
+    length: 4.3,
+    width: 1.9,
+    primaryColor: 0xdc2626,
+  },
+  pickup: {
+    type: 'pickup',
+    name: 'Caminhonete',
+    maxSpeed: 10.6,
+    accel: 8.2,
+    turnSpeed: 2.4,
+    maxHp: 560,
+    length: 4.4,
+    width: 2.0,
+    primaryColor: 0x365314,
   },
 };
 
@@ -240,7 +265,16 @@ export type ParachuteSkinId = 'classic' | 'mestre';
 // 'mestre' veste o Rogue de ceifador preto/vermelho com caveira e coroa.
 export type OutfitTheme = 'default' | 'mestre';
 export type VictoryEmoteId = 'champion' | 'dance' | 'salute';
-export type ScopeId = 'red_dot' | 'scope_2x' | 'scope_4x' | 'scope_thermal';
+export type ScopeId =
+  | 'scope_1x'
+  | 'red_dot'
+  | 'scope_2x'
+  | 'scope_3x'
+  | 'scope_4x'
+  | 'scope_5x'
+  | 'scope_6x'
+  | 'scope_thermal'
+  | 'scope_awm';
 export type DropPhase = 'plane' | 'skydive' | 'parachute' | 'landed';
 
 // Modos de equipe (2026-12-09, GitHub: surviv-io-clone Solo/Duo/Trio/Squad
@@ -300,9 +334,29 @@ export interface ScopeSpec {
   description: string;
 }
 
-export const SCOPE_ORDER: ScopeId[] = ['red_dot', 'scope_2x', 'scope_4x', 'scope_thermal'];
+export const SCOPE_ORDER: ScopeId[] = [
+  'scope_1x',
+  'red_dot',
+  'scope_2x',
+  'scope_3x',
+  'scope_4x',
+  'scope_5x',
+  'scope_6x',
+  'scope_thermal',
+  'scope_awm',
+];
 
 export const SCOPES: Record<ScopeId, ScopeSpec> = {
+  scope_1x: {
+    id: 'scope_1x',
+    name: 'Mira 1x Leve',
+    shortLabel: 'Mira 1x',
+    zoomLabel: '1.0x',
+    adsFov: 58,
+    sensMultiplier: 0.85,
+    accentHex: '#f8fafc',
+    description: 'Lente 1x leve sem zoom, mira rápida de perto com visor aberto.',
+  },
   red_dot: {
     id: 'red_dot',
     name: 'Red Dot Holográfica',
@@ -323,6 +377,16 @@ export const SCOPES: Record<ScopeId, ScopeSpec> = {
     accentHex: '#22d3ee',
     description: 'Tubo cilíndrico com torre de ajuste superior e retículo circular ciano brilhante.',
   },
+  scope_3x: {
+    id: 'scope_3x',
+    name: 'Mira 3x Caçadora',
+    shortLabel: 'Mira 3x',
+    zoomLabel: '3.0x',
+    adsFov: 30,
+    sensMultiplier: 0.45,
+    accentHex: '#22c55e',
+    description: 'Luneta 3x com retículo verde em cruz e torres de ajuste laterais.',
+  },
   scope_4x: {
     id: 'scope_4x',
     name: 'Mira 4x Mil-Dot Sniper',
@@ -332,6 +396,26 @@ export const SCOPES: Record<ScopeId, ScopeSpec> = {
     sensMultiplier: 0.38,
     accentHex: '#f59e0b',
     description: 'Luneta de precisão com torres duplas, régua Mil-Dot graduada e marcador de distância.',
+  },
+  scope_5x: {
+    id: 'scope_5x',
+    name: 'Mira 5x Dourada',
+    shortLabel: 'Mira 5x',
+    zoomLabel: '5.0x',
+    adsFov: 21,
+    sensMultiplier: 0.32,
+    accentHex: '#eab308',
+    description: 'Luneta 5x de longo alcance com retículo dourado Mil-Dot e lente grande.',
+  },
+  scope_6x: {
+    id: 'scope_6x',
+    name: 'Mira 6x Precisão',
+    shortLabel: 'Mira 6x',
+    zoomLabel: '6.0x',
+    adsFov: 18,
+    sensMultiplier: 0.28,
+    accentHex: '#a855f7',
+    description: 'Óptica 6x de precisão com zoom forte e retículo violeta graduado.',
   },
   scope_thermal: {
     id: 'scope_thermal',
@@ -343,11 +427,19 @@ export const SCOPES: Record<ScopeId, ScopeSpec> = {
     accentHex: '#a855f7',
     description: 'Óptica digital Ruptura com telemetria ao vivo, trava térmica de alvo e alcance estendido.',
   },
+  scope_awm: {
+    id: 'scope_awm',
+    name: 'Mira AWM 8x',
+    shortLabel: 'Mira AWM',
+    zoomLabel: '8.0x',
+    adsFov: 13,
+    sensMultiplier: 0.22,
+    accentHex: '#ef4444',
+    description: 'Luneta 8x da AWM com tubo longo, para-sol e retículo vermelho de precisão extrema.',
+  },
 };
 
 export interface CharacterAppearance {
-  /** Corpo do personagem GLB (Kenney): masculino (padrão) ou feminino. */
-  characterSex?: 'male' | 'female';
   helmetStyle: HelmetStyle;
   helmetColor: string;
   visorColor: string;
@@ -367,7 +459,21 @@ export interface CharacterAppearance {
   /** Selo no peito do Rogue (ex.: 'apex_text' = "APEX DROP BR" da Blusa
    *  Apex Drop BR, recompensa da Ranqueada). Opcional: não quebra saves. */
   chestBadge?: 'apex_text';
+  /** Modelo 3D do personagem (2026-12-09, designs do GitHub, CC0;
+   *  2026-12-10, vinish.dev, CC BY 4.0 — ver models.ts para fonte/
+   *  licença): 'paratrooper' = Paraquedista vinish (PADRÃO desde
+   *  10/12/2026, escolha do Gilberto na prévia); 'medic' = Médica de
+   *  Combate vinish; 'infantry' = Soldado de Infantaria vinish
+   *  (enviado pelo Gilberto em 10/12/2026); 'human' = humano realista
+   *  MakeHuman (vsim, homem de terno tático preto); 'rogue' = Rogue
+   *  de capuz KayKit; 'barbarian' = Bárbaro KayKit; 'mage' = Mago
+   *  KayKit. Opcional: saves antigos sem o campo caem no padrão
+   *  (Paraquedista). Bots sempre usam 'rogue'. */
+  characterGlb?: CharacterGlbId;
 }
+
+/** IDs dos modelos 3D de personagem (ver models.ts para fonte/licença). */
+export type CharacterGlbId = 'rogue' | 'barbarian' | 'mage' | 'human' | 'paratrooper' | 'medic' | 'infantry';
 
 export const DEFAULT_APPEARANCE: CharacterAppearance = {
   // Operador padrão escuro (2026-12-09, referência do Gilberto): moletom
@@ -389,6 +495,9 @@ export const DEFAULT_APPEARANCE: CharacterAppearance = {
   parachuteSkin: 'classic',
   outfitTheme: 'default',
   scopeId: 'red_dot',
+  // Personagem padrão: Paraquedista (vinish.dev, CC BY 4.0) — escolha do
+  // Gilberto na prévia em 10/12/2026. Saves antigos sem o campo caem aqui.
+  characterGlb: 'paratrooper',
 };
 
 export type EvoShieldTier = 1 | 2 | 3 | 4;
@@ -547,12 +656,14 @@ export type LootKind =
   | 'frag'
   | 'smoke'
   | 'uav'
+  | 'scope'
   | 'deathbox';
 
 export interface LootItemState {
   id: string;
   kind: LootKind;
   weaponId?: WeaponId;
+  scopeId?: ScopeId; // mira equipável (kind 'scope')
   level?: number; // nível do colete/capacete (1/2/3)
   x: number;
   y: number;
