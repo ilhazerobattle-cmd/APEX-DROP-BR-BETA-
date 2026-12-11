@@ -183,6 +183,8 @@ const INITIAL_HUD: LocalHudState = {
   playerPos: { x: 0, z: 28 },
   zoneInfo: { x: 0, z: 0, r: 215, tx: 0, tz: 0, tr: 135 },
   fps: 60,
+  effectiveQuality: 'medium',
+  graphicsDynamicScale: 1,
   isSoftwareGl: false,
   adsActive: false,
   activeScope: 'red_dot',
@@ -257,6 +259,9 @@ export default function App() {
     }
     setManualPerfTier(tier);
     setQuality(q);
+    // Aplica na hora no engine (inclusive reclicar na mesma qualidade
+    // depois que o Auto FPS rebaixou o efetivo na partida).
+    engineRef.current?.applyChosenQuality(q);
   };
   // Volta ao automático: limpa a escolha manual e usa o nível detectado.
   const handleResetPerfTierAuto = () => {

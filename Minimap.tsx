@@ -9,12 +9,16 @@ interface MinimapProps {
 
 export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Camada estática (fundo/terra/estradas/casas) em cache: antes era
+  // redesenhada a cada push do HUD (~9-13x/s) no celular fraco.
+  const staticCacheRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const mainCtx = canvas.getContext('2d');
+    if (!mainCtx) return;
+    let ctx: CanvasRenderingContext2D = mainCtx;
 
     const size = canvas.width;
     const worldSpan = 500; // -250..+250 (mapa ampliado 2026-12-09, raio 250)
@@ -29,7 +33,18 @@ export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
     const roads = getMapRoads(hud.mapId);
     const houses = getMapHouses(hud.mapId);
 
-    // Deep aerospace radar slate backdrop
+    const staticKey = `${hud.mapId}:${size}`;
+    const cachedStatic =
+      staticCacheRef.current?.key === staticKey ? staticCacheRef.current.canvas : null;
+    if (cachedStatic) {
+      ctx.drawImage(cachedStatic, 0, 0);
+    } else {
+      const off = document.createElement('canvas');
+      off.width = size;
+      off.height = size;
+      const offCtx = off.getContext('2d');
+      if (offCtx) ctx = offCtx;
+      // Deep aerospace radar slate backdrop
     ctx.fillStyle = isCanyon ? '#1c120d' : '#061522';
     ctx.fillRect(0, 0, size, size);
 
@@ -79,6 +94,13 @@ export function Minimap({ hud, accentHex = '#f59e0b' }: MinimapProps) {
     for (const h of houses) {
       const [hx, hy] = toPx(h.x - h.width * 0.5, h.z - h.depth * 0.5);
       ctx.fillRect(hx, hy, Math.max(4, h.width * scale), Math.max(4, h.depth * scale));
+    }
+
+      if (ctx !== mainCtx) {
+        staticCacheRef.current = { key: staticKey, canvas: off };
+        ctx = mainCtx;
+        ctx.drawImage(off, 0, 0);
+      }
     }
 
     // Jump Pads (emerald-cyan diamond markers)

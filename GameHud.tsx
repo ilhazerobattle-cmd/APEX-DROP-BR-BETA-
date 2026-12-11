@@ -87,6 +87,10 @@ import { MobileControls } from './MobileControls.tsx';
 import { ScopeOverlay } from './ScopeOverlay.tsx';
 import { VictoryOverlay } from './VictoryOverlay.tsx';
 import type { LastRankedResult } from './ranked.ts';
+import {
+  GRAPHICS_QUALITY_OPTIONS,
+  graphicsQualityLabel,
+} from './perfTiers.ts';
 
 const KILL_STYLE_STORAGE_KEY = 'apex_drop_kill_style_v1';
 
@@ -951,30 +955,39 @@ export function GameHud({
               <label className="block text-[11px] text-slate-400 mb-1">
                 Qualidade Gráfica
               </label>
+              {/* Sistema único de qualidade: mesmos nomes/opções do
+                  lobby (perfTiers.ts). Antes aqui era Real/Ultra/Alto/
+                  Médio/Leve e o lobby não tinha Realista. */}
               <div className="grid grid-cols-5 gap-1">
-                {(['realistic', 'ultra', 'high', 'medium', 'low'] as const).map((q) => (
+                {GRAPHICS_QUALITY_OPTIONS.map((opt) => (
                   <button
-                    key={q}
+                    key={opt.value}
                     type="button"
-                    onClick={() => setQuality(q)}
+                    title={opt.description}
+                    onClick={() => setQuality(opt.value)}
                     className={`border py-1 text-[10px] font-semibold cursor-pointer ${
-                      quality === q
+                      quality === opt.value
                         ? 'bg-white/12 text-white'
                         : 'border-white/10 bg-[#0f1520] text-slate-300'
                     }`}
-                    style={quality === q ? { borderColor: accent, color: accent } : undefined}
+                    style={quality === opt.value ? { borderColor: accent, color: accent } : undefined}
                   >
-                    {q === 'realistic'
-                      ? 'Real'
-                      : q === 'ultra'
-                      ? 'Ultra'
-                      : q === 'high'
-                      ? 'Alto'
-                      : q === 'medium'
-                      ? 'Médio'
-                      : 'Leve'}
+                    {opt.label}
                   </button>
                 ))}
+              </div>
+              {/* Honestidade do Auto FPS: mostra o que está EM USO.
+                  Se o degrade rebaixou, o botão continua marcando a
+                  escolha salva, mas esta linha diz o efetivo real. */}
+              <div className="mt-1 text-[10px] leading-snug text-slate-400">
+                Em uso agora:{' '}
+                <span className="font-bold text-slate-200">
+                  {graphicsQualityLabel(hud.effectiveQuality)}
+                </span>
+                {hud.graphicsDynamicScale < 0.999 &&
+                  ` · resolução dinâmica ${Math.round(hud.graphicsDynamicScale * 100)}%`}
+                {hud.effectiveQuality !== quality &&
+                  ` — o Auto FPS baixou de ${graphicsQualityLabel(quality)} nesta partida para segurar o FPS. Toque em ${graphicsQualityLabel(quality)} para reaplicar.`}
               </div>
             </div>
 

@@ -1,3 +1,53 @@
+BUG DOS GRÁFICOS DA PARTIDA (11/12/2026)
+=========================================================
+Suba ESTES 6 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 120e9b39dabc
+(era 814a1e8f7475). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- FPS DE VERDADE: o contador nunca descia de exatamente 20
+  (somava dt travado em 0,05 s). Agora mostra o FPS real.
+- QUALIDADE APLICA NA HORA: escolha manual na partida vale por
+  10 s sem o Auto FPS derrubar em ~1 s; reclicar reaplica; o
+  painel mostra "Em uso agora" (nível efetivo + resolução
+  dinâmica) sem fingir que Ultra está ativo.
+- SISTEMA ÚNICO: Leve/Equilibrado/Alto/Ultra/Realista no lobby
+  e na partida (Realista entrou no lobby; Médio virou
+  Equilibrado nos dois).
+- LEVE MAIS LEVE DE VERDADE: piso de DPR 0,34 (antes travava em
+  0,5, igual ao Equilibrado degradado) e sombra desligada de
+  verdade (recompila material). Otimização de CPU: bot longe/
+  morto não anima, matrizes do mundo estático congeladas,
+  árvore só balança perto, HUD ~9 Hz, minimapa em cache.
+
+O QUE FOI TESTADO:
+- Simulação do contador: 8/13/18 FPS reais mostravam 20 no
+  contador antigo; no novo mostram 8/13/18.
+- DPR por nível (tela 800x360): Leve 0,50→0,34, Equilibrado
+  0,74→0,50, Alto 1,22→0,83, Ultra/Realista 2,0→1,36
+  (inicial→degradado). Antes Leve e Equilibrado degradado
+  empatavam em ~0,50.
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor: / 200, /health ok, /version 120e9b39dabc, GLBs 200.
+- Precisa do teste no celular: trocar qualidade na partida e
+  ver aplicar na hora; FPS real no Leve vs Ultra; linha
+  "Em uso agora" quando o Auto FPS baixar.
+
+ARQUIVOS PARA SUBIR — 6 DE CÓDIGO + 2 DE TEXTO:
+---------------------------------------------------------
+1. perfTiers.ts — OBRIGATÓRIO (sistema único, distâncias, Leve)
+2. engine.ts — OBRIGATÓRIO (FPS real, carência, otimização)
+3. App.tsx — OBRIGATÓRIO (aplica escolha na hora)
+4. GameHud.tsx — OBRIGATÓRIO (seletor único + em uso agora)
+5. LobbyOverlay.tsx — OBRIGATÓRIO (seletor único + Realista)
+6. Minimap.tsx — OBRIGATÓRIO (camada estática em cache)
+7. LEIA-ME.txt — documentação
+8. LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt — esta lista
+
+=========================================================
+
 CHAT DE VOZ SEM MATAR O SOM + MIRA SEM ÍMÃ (11/12/2026)
 =========================================================
 Suba ESTES 5 arquivos (+ LEIA-ME.txt e esta lista), separados,

@@ -449,6 +449,13 @@ export interface LocalHudState {
   playerPos: { x: number; z: number };
   zoneInfo: { x: number; z: number; r: number; tx: number; tz: number; tr: number };
   fps: number;
+  /** Qualidade EFETIVA em uso agora (pode ser menor que a escolhida
+   *  se o Auto FPS rebaixou nesta partida). O painel mostra as duas —
+   *  nunca finge que Ultra está ativo quando o efetivo é Equilibrado. */
+  effectiveQuality: GraphicsQuality;
+  /** Escala dinâmica de resolução em uso (1 = cheia; <1 = Auto FPS
+   *  baixou a resolução interna para segurar o FPS). */
+  graphicsDynamicScale: number;
   isSoftwareGl: boolean;
   adsActive: boolean;
   activeScope: ScopeId;
@@ -565,6 +572,8 @@ export class BattleRoyaleEngine {
   private chosenTier: PerfTier = 'medio';
   private propCullDistance = Infinity;
   private lootCullDistance = Infinity;
+  private characterCullDistance = 170;
+  private treeSwayDistance = 85;
   // Geração da construção do mundo (rebuildMapWorld em pedaços): cada
   // rebuild novo invalida os passos do anterior que ainda não rodaram.
   private mapWorldGen = 0;
@@ -576,6 +585,15 @@ export class BattleRoyaleEngine {
   // abaixo do nível inicial) — nunca desce sozinho até o Leve.
   private lowFpsWindows = 0;
   private degradeFloorTier: PerfTier = 'leve';
+  // Carência do auto-degrade após escolha MANUAL de qualidade: sem
+  // isso, clicar em Ultra na partida aplicava e em ~1 s o degrade
+  // derrubava para Equilibrado (FPS < 20 no Moto G9) — o jogador via
+  // a cena igual em todos os níveis e achava que o seletor não fazia
+  // nada (vídeo 2026-12-11). A escolha manual vale de verdade por
+  // 10 s; depois o Auto FPS pode rebaixar, e o painel mostra o nível
+  // efetivo com honestidade.
+  private degradeGraceUntil = 0;
+  private frameCount = 0;
   private lastCullAt = 0;
   private onPerfTierAutoChange?: (tier: PerfTier) => void;
   private lastRenderAt = 0;
@@ -765,7 +783,7 @@ export class BattleRoyaleEngine {
   private damagePopups: DamagePopup[] = [];
   private dmgPopupSeq = 0;
   private damageFlashAt = 0;
-  private fpsAccum = 0;
+  private fpsWindowStartAt = 0;
   private fpsFrames = 0;
   private currentFps = 60;
 
@@ -1282,6 +1300,23 @@ export class BattleRoyaleEngine {
   // primeira renderização da partida não dá aquela travada de compilação
   // no meio da luta. Tudo isso é só construção/visual — colisão, loot,
   // zona e bots são do servidor e não dependem daqui.
+  /** Congela as matrizes de um objeto estático do mundo: sem isso o
+   *  Three recalcula matrixWorld de TODOS os objetos da cena a cada
+   *  render (casas mescladas são ~1.447 meshes + terreno/estradas/
+   *  instanciados) — custo fixo de CPU mesmo parado num campo aberto.
+   *  Só para o que nunca se move; filhos animados (bob do loot, anel
+   *  do jump pad) usam recursive=false no pai. */
+  private freezeStatic(root: THREE.Object3D, recursive = true): void {
+    root.updateMatrixWorld(true);
+    if (recursive) {
+      root.traverse((o) => {
+        o.matrixAutoUpdate = false;
+      });
+    } else {
+      root.matrixAutoUpdate = false;
+    }
+  }
+
   private rebuildMapWorld(mapId: MapId): void {
     const gen = ++this.mapWorldGen;
     this.activeMapId = mapId;
@@ -1316,6 +1351,7 @@ export class BattleRoyaleEngine {
       for (; hi < end; hi++) {
         const houseGroup = createModularBuilding(houses[hi], this.textures, this.isSoftwareGl, mapId, hi);
         this.mapWorldGroup.add(houseGroup);
+        this.freezeStatic(houseGroup);
       }
       if (hi < houses.length) {
         requestAnimationFrame(step);
@@ -1342,6 +1378,7 @@ export class BattleRoyaleEngine {
       rig.group.position.set(def.x, y, def.z);
       rig.group.rotation.y = def.yaw;
       this.mapWorldGroup.add(rig.group);
+      this.freezeStatic(rig.group, false);
       this.jumpPadRigs.push(rig);
     }
   }
@@ -1374,6 +1411,7 @@ export class BattleRoyaleEngine {
       shallow.rotation.x = -Math.PI / 2;
       shallow.position.y = WATER_LEVEL + 0.05;
       this.mapWorldGroup.add(shallow);
+      this.freezeStatic(shallow);
     }
 
     return ocean;
@@ -1451,6 +1489,7 @@ export class BattleRoyaleEngine {
     const terrain = new THREE.Mesh(geo, this.terrainMat);
     terrain.receiveShadow = true;
     this.mapWorldGroup.add(terrain);
+    this.freezeStatic(terrain);
 
     // Asphalt / Desert Sandstone Road Segments
     const roadMat = new THREE.MeshStandardMaterial({
@@ -1487,6 +1526,7 @@ export class BattleRoyaleEngine {
       roadMesh.position.set(cx, 0, cz);
       roadMesh.receiveShadow = true;
       this.mapWorldGroup.add(roadMesh);
+      this.freezeStatic(roadMesh);
     }
   }
 
@@ -1589,6 +1629,8 @@ export class BattleRoyaleEngine {
       this.trunkInst.computeBoundingSphere();
       this.crownInst.computeBoundingSphere();
       this.mapWorldGroup.add(this.trunkInst, this.crownInst);
+      this.freezeStatic(this.trunkInst);
+      this.freezeStatic(this.crownInst);
     }
 
     // 2. Palm Trees (coastal on Ilha Aurora, oasis groves on Cânion Rubro)
@@ -1634,6 +1676,8 @@ export class BattleRoyaleEngine {
       this.palmTrunkInst.computeBoundingSphere();
       this.frondInst.computeBoundingSphere();
       this.mapWorldGroup.add(this.palmTrunkInst, this.frondInst);
+      this.freezeStatic(this.palmTrunkInst);
+      this.freezeStatic(this.frondInst);
     }
 
     // 3. Roadside Utility Street Lamps
@@ -1682,6 +1726,8 @@ export class BattleRoyaleEngine {
     poleInst.computeBoundingSphere();
     bulbInst.computeBoundingSphere();
     this.mapWorldGroup.add(poleInst, bulbInst);
+    this.freezeStatic(poleInst);
+    this.freezeStatic(bulbInst);
 
     // 4. Rocks / Sandstone Boulders InstancedMesh
     if (rocks.length > 0) {
@@ -1718,6 +1764,7 @@ export class BattleRoyaleEngine {
       if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
       rockInst.computeBoundingSphere();
       this.mapWorldGroup.add(rockInst);
+    this.freezeStatic(rockInst);
     }
   }
 
@@ -1768,6 +1815,7 @@ export class BattleRoyaleEngine {
       });
       this.barrelInst.instanceMatrix.needsUpdate = true;
       this.mapWorldGroup.add(this.barrelInst);
+    this.freezeStatic(this.barrelInst);
     }
 
     if (crates.length > 0) {
@@ -1809,6 +1857,7 @@ export class BattleRoyaleEngine {
       });
       this.crateInst.instanceMatrix.needsUpdate = true;
       this.mapWorldGroup.add(this.crateInst);
+    this.freezeStatic(this.crateInst);
     }
 
     if (cones.length > 0) {
@@ -1850,6 +1899,7 @@ export class BattleRoyaleEngine {
       });
       this.coneInst.instanceMatrix.needsUpdate = true;
       this.mapWorldGroup.add(this.coneInst);
+    this.freezeStatic(this.coneInst);
     }
   }
 
@@ -2769,8 +2819,31 @@ export class BattleRoyaleEngine {
       this.dynamicScale = 1.0;
       this.lastOptCheckAt = 0;
       this.optCheckFrames = 0;
+      if (choiceChanged && !this.inLobby) {
+        this.degradeGraceUntil = performance.now() + 10000;
+      }
     }
     this.applyResolutionAndQuality();
+  }
+
+  /** Escolha MANUAL de qualidade (clique no lobby ou no painel da
+   *  partida): aplica na hora como nível efetivo — inclusive quando é
+   *  a MESMA qualidade já escolhida mas o Auto FPS tinha rebaixado o
+   *  efetivo (antes, reclicar em Ultra não fazia nada, porque a
+   *  escolha "não mudou"). Ganha 10 s de carência sem degrade. */
+  public applyChosenQuality(quality: GraphicsQuality): void {
+    this.chosenQuality = quality;
+    this.chosenTier = perfTierForQuality(quality);
+    this.degradeFloorTier = lowerPerfTier(this.chosenTier);
+    this.quality = quality;
+    this.perfTier = this.chosenTier;
+    this.dynamicScale = 1.0;
+    this.lowFpsWindows = 0;
+    this.lastOptCheckAt = 0;
+    this.optCheckFrames = 0;
+    this.degradeGraceUntil = performance.now() + 10000;
+    this.applyResolutionAndQuality();
+    this.pushHud(true);
   }
 
   /** Restaura o nível escolhido pelo jogador (desfaz o auto-degrade da
@@ -2784,6 +2857,10 @@ export class BattleRoyaleEngine {
     this.lowFpsWindows = 0;
     this.lastOptCheckAt = 0;
     this.optCheckFrames = 0;
+    // 3 s de carência na entrada da partida: o degrade não derruba o
+    // nível escolhido no primeiro segundo (carga de GLBs/world build
+    // derruba o FPS inicial e não representa a partida).
+    this.degradeGraceUntil = performance.now() + 3000;
     this.applyResolutionAndQuality();
   }
 
@@ -2829,7 +2906,7 @@ export class BattleRoyaleEngine {
       isRealistic || isUltra || this.inLobby ? 1.0 : spec.resScale;
     const effectiveScale =
       qualityResScale *
-      (this.autoOptimize && !isRealistic && !this.inLobby ? this.dynamicScale : 1.0);
+      (this.autoOptimize && !this.inLobby ? this.dynamicScale : 1.0);
 
     if (preset && preset.width > 0 && preset.height > 0 && this.controlScheme === 'emulator') {
       const scale = this.isSoftwareGl ? 0.5 : effectiveScale;
@@ -2842,7 +2919,7 @@ export class BattleRoyaleEngine {
       // resScale da tabela AGORA vale no celular — antes ele só era
       // usado no modo emulador e o Médio desenhava a 0,95 de DPR, ~40%
       // mais pixels que o projetado. Agora: Médio 0,95 × 0,78 ≈ 0,74;
-      // Leve 0,55 × 0,50 ≈ 0,28 (o piso 0,5 abaixo deixa o Leve em 0,5);
+      // Leve 1,0 × 0,50 = 0,50 (escala dinâmica pode baixar a 0,34);
       // Alto 1,35 × 0,90 ≈ 1,22. Realista/Ultra não usam resScale (1,0).
       const baseDpr =
         isRealistic
@@ -2852,11 +2929,15 @@ export class BattleRoyaleEngine {
           : spec.maxPixelRatio;
       const resScaleFactor =
         isRealistic || isUltra || this.inLobby ? 1 : spec.resScale;
+      // Piso 0,34 (era 0,5): o piso antigo travava o Leve em DPR 0,5 —
+      // o mesmo do Equilibrado degradado (≈0,504) — então Leve não
+      // ficava nem mais leve nem visivelmente diferente. Agora o Leve
+      // começa em 0,5 e a escala dinâmica pode descer até 0,34.
       const dpr = Math.max(
-        0.5,
+        0.34,
         baseDpr *
           resScaleFactor *
-          (this.autoOptimize && !isRealistic && !this.inLobby ? this.dynamicScale : 1.0)
+          (this.autoOptimize && !this.inLobby ? this.dynamicScale : 1.0)
       );
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : dpr);
       this.camera.aspect = viewW / viewH;
@@ -2892,6 +2973,10 @@ export class BattleRoyaleEngine {
     this.shadowUpdateMs = isUltra ? ULTRA_GRAPHICS.shadowUpdateMs : spec.shadowUpdateMs;
     this.propCullDistance = isUltra ? Infinity : spec.propCullDistance;
     this.lootCullDistance = isUltra ? Infinity : spec.lootCullDistance;
+    this.characterCullDistance =
+      isUltra || isRealistic ? 300 : spec.characterCullDistance;
+    this.treeSwayDistance =
+      isUltra || isRealistic ? 128 : spec.treeSwayDistance;
     // Sem culling no Alto: restaura na hora qualquer prop escondido.
     if (!Number.isFinite(this.propCullDistance)) this.restoreCulledProps();
     if (!Number.isFinite(this.lootCullDistance)) this.restoreCulledLoot();
@@ -2930,6 +3015,7 @@ export class BattleRoyaleEngine {
       // mas com atualização limitada (250 ms) para não pesar no Moto G9.
       const wantShadows =
         isRealistic || isUltra || spec.shadowMapSize > 0;
+      const shadowEnabledChanged = this.renderer.shadowMap.enabled !== wantShadows;
       this.renderer.shadowMap.enabled = wantShadows;
       // Tipo de sombra por nível (otimização de gráficos 2026-12-11):
       // PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF (4 taps
@@ -2940,15 +3026,22 @@ export class BattleRoyaleEngine {
         isRealistic || isUltra || this.perfTier === 'alto'
           ? THREE.PCFSoftShadowMap
           : THREE.PCFShadowMap;
-      if (this.renderer.shadowMap.type !== wantShadowType) {
+      // Ligar/desligar sombra TAMBÉM exige recompilar os materiais:
+      // sem needsUpdate o shader continua amostrando o mapa de sombra
+      // antigo (custo de fragmento mantido e sombra "fantasma" no
+      // Leve). Era o caso Equilibrado→Leve: mesmo tipo PCF, então o
+      // traverse antigo não rodava e o Leve pagava sombra igual.
+      if (this.renderer.shadowMap.type !== wantShadowType || shadowEnabledChanged) {
         this.renderer.shadowMap.type = wantShadowType;
+        const seenMats = new Set<THREE.Material>();
         this.scene.traverse((o) => {
           const mesh = o as THREE.Mesh;
           const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-          if (Array.isArray(mat)) {
-            for (const mm of mat) mm.needsUpdate = true;
-          } else if (mat) {
-            mat.needsUpdate = true;
+          const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+          for (const mm of mats) {
+            if (seenMats.has(mm)) continue;
+            seenMats.add(mm);
+            mm.needsUpdate = true;
           }
         });
       }
@@ -4473,6 +4566,7 @@ export class BattleRoyaleEngine {
         const bob = mesh.getObjectByName('lootBob');
         if (bob) this.lootBobs.set(item.id, bob);
         this.scene.add(mesh);
+        this.freezeStatic(mesh, false);
       }
     }
       for (const [id, mesh] of this.lootMeshes.entries()) {
@@ -5303,7 +5397,7 @@ export class BattleRoyaleEngine {
    * calcula o estado (velocidade, agachar, pulo, paraquedas, nado, vitória)
    * e deixa a animação com updateGlbCharacterPose (clips + offsets).
    */
-  private updateGlbRig(rig: CharacterRig, p: PlayerNetState, isMe: boolean, dt: number, elapsed: number, now: number): void {
+  private updateGlbRig(rig: CharacterRig, p: PlayerNetState, isMe: boolean, dt: number, elapsed: number, now: number, skipPose = false): void {
     const tx = isMe ? this.px : p.x;
     const tz = isMe ? this.pz : p.z;
     const pGroundY = groundHeightAt(tx, tz, this.activeMapId);
@@ -5400,6 +5494,11 @@ export class BattleRoyaleEngine {
     if (isMe) {
       rig.muzzleFlash.visible = now < this.muzzleFlashUntil;
     }
+
+    // Bot longe: pose/mixer em metade dos frames (posição continua
+    // todo frame). O mixer de 31 personagens GLB todo frame é um dos
+    // custos fixos de CPU no celular fraco.
+    if (skipPose) return;
 
     // Passos dos bots (mesmo som do procedural).
     if (!isMe && spd > 0.35 && !isAirborne && pDropPhase === 'landed') {
@@ -5539,10 +5638,36 @@ export class BattleRoyaleEngine {
         if (!rig) continue;
 
         const isMe = p.id === this.localId;
+        // Morto não anima nem desenha (antes o mixer GLB dos mortos
+        // rodava todo frame à toa).
+        if (!p.alive && !isMe) {
+          rig.group.visible = false;
+          continue;
+        }
+        // Corte por distância do nível (Leve 120 m, Equilibrado 170 m,
+        // Alto 240 m, Ultra/Realista 300 m; mira ADS dobra o alcance
+        // para o bot continuar visível na luneta). Longe assim o
+        // personagem tem poucos pixels — não desenhar nem animar
+        // corta draw calls e mixers. Referência = câmera (vale para
+        // espectador também).
+        let distSqToCam = 0;
+        if (!isMe) {
+          const cdx = p.x - this.camera.position.x;
+          const cdz = p.z - this.camera.position.z;
+          distSqToCam = cdx * cdx + cdz * cdz;
+          const cullDist = this.characterCullDistance * (this.adsActive ? 2 : 1);
+          if (distSqToCam > cullDist * cullDist) {
+            rig.group.visible = false;
+            continue;
+          }
+          rig.group.visible = true;
+        }
         // Soldado GLB do GitHub: pose própria (clips Idle/Walk/Run + offsets),
         // sem passar pelo código de pose procedural.
         if (rig.glb) {
-          this.updateGlbRig(rig, p, isMe, dt, elapsed, now);
+          const skipPose =
+            !isMe && distSqToCam > 70 * 70 && this.frameCount % 2 === 1;
+          this.updateGlbRig(rig, p, isMe, dt, elapsed, now, skipPose);
           continue;
         }
         if (isMe && isVictory) {
@@ -6579,7 +6704,7 @@ export class BattleRoyaleEngine {
         const t = this.canopyTrees[i];
         const dx = t.x - refX;
         const dz = t.z - refZ;
-        const near = dx * dx + dz * dz < 128 * 128;
+        const near = dx * dx + dz * dz < this.treeSwayDistance * this.treeSwayDistance;
         const moving =
           Math.abs(this.canopyVelX[i]) > 0.002 ||
           Math.abs(this.canopyVelZ[i]) > 0.002 ||
@@ -6668,7 +6793,8 @@ export class BattleRoyaleEngine {
         const p = this.palms[i];
         const dx = p.x - refX;
         const dz = p.z - refZ;
-        const near = dx * dx + dz * dz < 140 * 140;
+        const palmSway = this.treeSwayDistance + 12;
+        const near = dx * dx + dz * dz < palmSway * palmSway;
         const moving = Math.abs(this.palmVelX[i]) > 0.002 || Math.abs(this.palmVelZ[i]) > 0.002;
         if (!near && !moving) continue;
 
@@ -6881,7 +7007,10 @@ export class BattleRoyaleEngine {
 
   private pushHud(force = false): void {
     const now = performance.now();
-    if (!force && now - this.lastHudPushAt < 75) return;
+    // HUD React a ~9 Hz na partida (era ~13 Hz): cada push re-renderiza
+    // o GameHud inteiro + minimapa no celular fraco. Eventos
+    // importantes usam pushHud(true) e não esperam.
+    if (!force && now - this.lastHudPushAt < (this.inLobby ? 75 : 110)) return;
     this.lastHudPushAt = now;
 
     if (now - this.lastNearbyCheckAt > 120 || force) {
@@ -7085,6 +7214,8 @@ export class BattleRoyaleEngine {
         tr: snap?.zone.targetRadius ?? 135,
       },
       fps: this.currentFps,
+      effectiveQuality: this.quality,
+      graphicsDynamicScale: this.dynamicScale,
       isSoftwareGl: this.isSoftwareGl,
       adsActive: this.dropPhase === 'landed' ? this.adsActive : false,
       activeScope: this.activeScope,
@@ -7184,12 +7315,20 @@ export class BattleRoyaleEngine {
 
       const dt = Math.min(0.05, this.clock.getDelta());
       const elapsed = this.clock.elapsedTime;
+      this.frameCount += 1;
 
-      this.fpsAccum += dt;
+      // FPS de verdade (tempo real): antes somava o dt TRAVADO em
+      // 0,05 s — qualquer frame mais lento que 50 ms contava como
+      // 50 ms, então o contador nunca descia de exatamente 20 FPS
+      // (o "20 FPS" fixo do vídeo, mesmo a ~13 FPS reais). Agora conta
+      // frames renderizados numa janela de 500 ms de relógio.
+      if (this.fpsWindowStartAt === 0) this.fpsWindowStartAt = now;
       this.fpsFrames += 1;
-      if (this.fpsAccum >= 0.5) {
-        this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
-        this.fpsAccum = 0;
+      if (now - this.fpsWindowStartAt >= 500) {
+        this.currentFps = Math.round(
+          (this.fpsFrames * 1000) / (now - this.fpsWindowStartAt)
+        );
+        this.fpsWindowStartAt = now;
         this.fpsFrames = 0;
       }
 
@@ -7211,7 +7350,10 @@ export class BattleRoyaleEngine {
       // 1–4 s o degrade rebaixava para Equilibrado e o seletor voltava
       // sozinho. No lobby a janela fica zerada, então a 1ª medição da
       // partida conta só frames da partida.
-      if (this.inLobby) {
+      if (this.inLobby || now < this.degradeGraceUntil) {
+        // Lobby ou carência pós-escolha manual: janela zerada, nenhum
+        // degrade. A 1ª medição depois da carência conta só frames
+        // posteriores a ela.
         this.lastOptCheckAt = 0;
         this.optCheckFrames = 0;
       } else if (this.autoOptimize && !this.isSoftwareGl) {

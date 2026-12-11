@@ -1,4 +1,49 @@
 ----------------------------------------------------------------
+BUG DOS GRÁFICOS DA PARTIDA (11/12/2026, vídeo do Gilberto)
+----------------------------------------------------------------
+- O QUE ELE VIU: no painel Config & HUD, trocar a Qualidade
+  Gráfica (Real/Ultra/Alto/Médio/Leve) e a Taxa de Quadros não
+  mudava nada na cena, e o contador ficava em exatamente 20 FPS
+  o vídeo inteiro, até no Leve.
+- CAUSAS ACHADAS (3, somadas):
+  1. CONTADOR MENTIROSO: o FPS somava o dt travado em 0,05 s —
+     qualquer frame mais lento que 50 ms contava como 50 ms, então
+     o contador NUNCA descia de exatamente 20 (o real era ~13).
+     Agora conta frames em janela de 500 ms de relógio: mostra o
+     FPS de verdade, inclusive abaixo de 20.
+  2. AUTO FPS DERRUBAVA A ESCOLHA EM ~1 s: clicar em Ultra/Real/
+     Alto aplicava, mas com FPS < 20 o degrade rebaixava para
+     Equilibrado na primeira janela e a escala dinâmica caía até
+     DPR ~0,50 — o mesmo piso do Leve. Todos os níveis convergiam
+     para a mesma cena borrada. E reclicar na mesma qualidade não
+     reaplicava (a escolha "não mudou"). Agora: escolha manual
+     aplica na hora (inclusive reclicar), vale por 10 s sem
+     degrade, e o painel mostra "Em uso agora: X" com a resolução
+     dinâmica — se o Auto FPS baixar depois, ele diz, sem fingir.
+  3. LEVE NÃO ERA MAIS LEVE: o piso de DPR 0,5 travava o Leve no
+     mesmo custo de pixel do Equilibrado degradado, e desligar a
+     sombra (Equilibrado→Leve) não recompilava os materiais — o
+     shader continuava pagando sombra. Piso agora 0,34 (Leve
+     começa em 0,50 e pode descer sob carga) e ligar/desligar
+     sombra recompila de verdade.
+- SISTEMA ÚNICO DE QUALIDADE: lobby e partida agora têm os mesmos
+  nomes e opções — Leve / Equilibrado / Alto / Ultra / Realista
+  (+ Auto no lobby). O "Real" da partida virou Realista e entrou
+  no lobby também; o "Médio" virou Equilibrado nos dois lugares.
+- OTIMIZAÇÃO (custo fixo de CPU, vale para todos os níveis):
+  bots mortos não animam mais; bot longe do nível (Leve 120 m,
+  Equilibrado 170 m, Alto 240 m, Ultra/Realista 300 m; mira ADS
+  dobra) não desenha nem anima; mixer de bot a +70 m roda em
+  metade dos frames; matrizes do mundo estático congeladas
+  (casas/terreno/estradas/instanciados/loot — o Three recalculava
+  milhares por frame); balanço de árvore só perto (Leve 55 m);
+  HUD React a ~9 Hz na partida; minimapa com camada estática em
+  cache. Nenhum nível ficou mais feio: o Leve começa na mesma
+  resolução de antes, só pode descer mais quando o aparelho sofre.
+- Arquivos alterados: perfTiers.ts, engine.ts, App.tsx,
+  GameHud.tsx, LobbyOverlay.tsx, Minimap.tsx.
+
+----------------------------------------------------------------
 CHAT DE VOZ SEM MATAR O SOM + MIRA SEM ÍMÃ (11/12/2026, Gilberto)
 ----------------------------------------------------------------
 - CHAT DE VOZ NÃO TIRA MAIS O SOM DO JOGO: a captura do microfone

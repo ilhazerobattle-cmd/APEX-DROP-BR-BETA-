@@ -58,13 +58,22 @@ export interface PerfTierSpec {
   lootCullDistance: number;
   /** Piso do dynamicScale (auto FPS) neste nível. */
   dynamicScaleFloor: number;
+  /** Distância (m) além da qual personagens (bots) não são desenhados
+   *  nem animados. Longe assim o personagem tem poucos pixels e some
+   *  na névoa; o servidor continua simulando todos. */
+  characterCullDistance: number;
+  /** Distância (m) até onde árvores/palmeiras balançam com o vento
+   *  (recalcular matrizes + reenviar o buffer instanciado todo frame).
+   *  Além disso ficam paradas — o balanço é de ~1,5° e não se vê. */
+  treeSwayDistance: number;
 }
 
 export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
   // LEVE — o celular mais fraco que existe tem que rodar liso. Reforço
   // 2026-12-09 (pedido do Gilberto: "não travar em nenhum celular"):
-  // resolução interna 0,50 × DPR 0,55 (o jogo desenha ~1/4 dos pixels
-  // da tela), sem sombras, sem MSAA, partículas 0,20×, visão 350 m com
+  // resolução interna 0,50 (o jogo desenha ~1/4 dos pixels da tela;
+  // a escala dinâmica pode baixar ainda mais sob carga), sem sombras,
+  // sem MSAA, partículas 0,20×, visão 350 m com
   // névoa 2× (a névoa esconde o corte do far plane), props escondidos
   // além de 40 m e loot além de 60 m. Bonito fica para o Médio/Alto —
   // no Leve, rodar liso vem primeiro.
@@ -73,7 +82,13 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     label: 'Leve',
     description: 'Celular fraco · sem sombras · sem MSAA · máxima fluidez',
     quality: 'low',
-    maxPixelRatio: 0.55,
+    // DPR inicial 0,50 (1,0 × 0,50) — o mesmo que o piso antigo do
+    // engine já impunha na prática. A diferença: agora a escala
+    // dinâmica PODE descer abaixo disso (piso 0,68 → DPR 0,34) quando
+    // o aparelho está sofrendo. Antes o piso de 0,5 do engine travava
+    // o Leve no mesmo DPR do Equilibrado degradado (≈0,504): trocar
+    // para Leve não mudava nem a nitidez nem o custo de pixel.
+    maxPixelRatio: 1.0,
     resScale: 0.5,
     shadowMapSize: 0,
     particleScale: 0.2,
@@ -83,7 +98,9 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     shadowUpdateMs: Infinity,
     propCullDistance: 40,
     lootCullDistance: 60,
-    dynamicScaleFloor: 0.45,
+    dynamicScaleFloor: 0.68,
+    characterCullDistance: 120,
+    treeSwayDistance: 55,
   },
   medio: {
     tier: 'medio',
@@ -101,6 +118,8 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     propCullDistance: 60,
     lootCullDistance: 90,
     dynamicScaleFloor: 0.68,
+    characterCullDistance: 170,
+    treeSwayDistance: 85,
   },
   alto: {
     tier: 'alto',
@@ -118,6 +137,8 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     propCullDistance: Infinity,
     lootCullDistance: Infinity,
     dynamicScaleFloor: 0.68,
+    characterCullDistance: 240,
+    treeSwayDistance: 128,
   },
 };
 
@@ -146,6 +167,43 @@ export const ULTRA_GRAPHICS = {
   toneMappingExposure: 1.1,
   environmentIntensity: 1.18,
 };
+
+/**
+ * SISTEMA ÚNICO de qualidade (2026-12-11, bug do vídeo do Gilberto):
+ * lobby e painel da partida mostravam nomes diferentes para a mesma
+ * coisa (lobby: Leve/Equilibrado/Alto/Ultra/Auto; partida:
+ * Real/Ultra/Alto/Médio/Leve) e o Realista nem existia no lobby.
+ * Agora os dois seletores leem DESTA lista — mesmos nomes, mesma
+ * ordem, mesmos valores. 'Realista' é o antigo 'Real': reflexos PBR
+ * e oceano mais espelhado, sombra 2048 (o Ultra ganha em resolução e
+ * sombra 3072; são dois topos diferentes, os dois manuais).
+ */
+export const GRAPHICS_QUALITY_OPTIONS: {
+  value: GraphicsQuality;
+  label: string;
+  description: string;
+}[] = [
+  { value: 'low', label: 'Leve', description: PERF_TIERS.leve.description },
+  { value: 'medium', label: 'Equilibrado', description: PERF_TIERS.medio.description },
+  { value: 'high', label: 'Alto', description: PERF_TIERS.alto.description },
+  {
+    value: 'ultra',
+    label: 'Ultra',
+    description:
+      'Gráfico máximo: resolução cheia, sombras 3072, visão longa e cores vivas (aparelho forte / PC)',
+  },
+  {
+    value: 'realistic',
+    label: 'Realista',
+    description:
+      'Reflexos PBR e oceano espelhado, sombras soft 2048 (aparelho forte / PC)',
+  },
+];
+
+/** Nome único da qualidade (lobby, partida e HUD leem daqui). */
+export function graphicsQualityLabel(quality: GraphicsQuality): string {
+  return GRAPHICS_QUALITY_OPTIONS.find((o) => o.value === quality)?.label ?? quality;
+}
 
 /** Nível abaixo do atual (para o auto-degrade). Leve não desce mais. */
 export function lowerPerfTier(tier: PerfTier): PerfTier {

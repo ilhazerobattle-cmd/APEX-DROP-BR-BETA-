@@ -102,9 +102,9 @@ import type { LobbyJumpTarget } from './PasseRupturaOverlay.tsx';
 import { ScopeGraphic } from './ScopeOverlay.tsx';
 import type { PcControlsConfig } from './controlsConfig.ts';
 import {
+  GRAPHICS_QUALITY_OPTIONS,
   PERF_TIERS,
   perfTierForQuality,
-  type PerfTier,
 } from './perfTiers.ts';
 
 interface LobbyOverlayProps {
@@ -546,39 +546,34 @@ export function LobbyOverlay({
       : `${PERF_TIERS[perfTier].label} 3D`;
 
   // Seletor de desempenho (usado no modal de configuração e no painel de
-  // configurações): Leve/Equilibrado/Alto/Ultra + Auto. A escolha manual é salva no navegador
+  // configurações): Leve/Equilibrado/Alto/Ultra/Realista + Auto — o
+  // mesmo sistema do painel da partida. A escolha manual é salva no navegador
   // e prevalece sobre a detecção; "Auto" limpa a escolha e volta ao nível
   // detectado para este aparelho.
   const renderPerfTierSelector = () => (
     <div>
-      <div className="grid grid-cols-5 gap-1">
-        {(Object.keys(PERF_TIERS) as PerfTier[]).map((t) => (
+      {/* Sistema único de qualidade (perfTiers.ts): mesmos nomes e
+          opções do painel da partida, incluindo Realista. */}
+      <div className="grid grid-cols-6 gap-1">
+        {GRAPHICS_QUALITY_OPTIONS.map((opt) => (
           <button
-            key={t}
+            key={opt.value}
             type="button"
-            onClick={() => setQuality(PERF_TIERS[t].quality)}
-            title={PERF_TIERS[t].description}
-            className={`rounded-lg border px-1 py-2 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              quality === PERF_TIERS[t].quality
-                ? 'border-amber-400 bg-amber-500/15 text-amber-300'
-                : 'border-white/12 bg-[#121820] text-slate-300 hover:border-white/30'
+            onClick={() => setQuality(opt.value)}
+            title={opt.description}
+            className={`rounded-lg border px-0.5 py-2 text-[9px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              quality === opt.value
+                ? opt.value === 'ultra' || opt.value === 'realistic'
+                  ? 'border-fuchsia-300 bg-fuchsia-500/20 text-fuchsia-200'
+                  : 'border-amber-400 bg-amber-500/15 text-amber-300'
+                : opt.value === 'ultra' || opt.value === 'realistic'
+                  ? 'border-fuchsia-400/35 bg-[#17101f] text-fuchsia-200/85 hover:border-fuchsia-300/70'
+                  : 'border-white/12 bg-[#121820] text-slate-300 hover:border-white/30'
             }`}
           >
-            {PERF_TIERS[t].label}
+            {opt.label}
           </button>
         ))}
-        <button
-          type="button"
-          onClick={() => setQuality('ultra')}
-          title="Ultra — gráfico máximo: resolução cheia, sombras 3072, visão longa (aparelho forte / PC)"
-          className={`rounded-lg border px-1 py-2 text-[10px] sm:text-[11px] font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
-            quality === 'ultra'
-              ? 'border-fuchsia-300 bg-fuchsia-500/20 text-fuchsia-200'
-              : 'border-fuchsia-400/35 bg-[#17101f] text-fuchsia-200/85 hover:border-fuchsia-300/70'
-          }`}
-        >
-          Ultra
-        </button>
         <button
           type="button"
           onClick={onResetPerfTierAuto}
@@ -597,7 +592,9 @@ export function LobbyOverlay({
           ? `Automático — detectado: ${PERF_TIERS[detectedPerfTier].label}. ${PERF_TIERS[perfTier].description}.`
           : quality === 'ultra'
             ? 'Manual: Ultra. Gráfico máximo — resolução cheia, sombras 3072, visão longa e cores vivas (aparelho forte / PC). Toque em Auto para voltar à detecção.'
-            : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}{' '}
+            : quality === 'realistic'
+              ? 'Manual: Realista. Reflexos PBR e oceano espelhado, sombras soft 2048 (aparelho forte / PC). Toque em Auto para voltar à detecção.'
+              : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}{' '}
         A escolha fica salva; o ajuste automático de FPS só atua durante a partida e não muda o nível escolhido.
       </div>
     </div>
