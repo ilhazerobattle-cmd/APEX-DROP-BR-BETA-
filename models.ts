@@ -939,6 +939,21 @@ function glbBoneOf(root: THREE.Object3D, name: string): THREE.Bone | null {
  * MakeHuman; 'barbarian'/'mage' = KayKit). Retorna false se o template
  * ainda não carregou (o jogo segue procedural).
  */
+/** True se `obj` é `ancestor` ou está dentro dele (sobe a cadeia de pais).
+ * Usado ao esconder o corpo procedural: a arma e o gelo ficam presos aos
+ * braços (que são filhos do torso), então não podem ser escondidos junto.
+ * (2026-12-11: esta função NÃO existia — o attach do GLB quebrava com
+ * `ReferenceError: isInside is not defined`, o operador sumia do lobby
+ * assim que o GLB carregava e o rig procedural recém-criado vazava.) */
+function isInside(obj: THREE.Object3D, ancestor: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur === ancestor) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 export function attachCharacterGlb(rig: CharacterRig, appearanceInput?: Partial<CharacterAppearance>): boolean {
   const id: CharacterGlbId = appearanceInput?.characterGlb ?? 'rogue';
   const tpl = characterTemplates.get(id);

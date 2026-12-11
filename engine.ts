@@ -2871,16 +2871,28 @@ export class BattleRoyaleEngine {
       this.lobbyRig = null;
     }
     const lobbyChar = this.lobbyAppearance.characterGlb ?? 'paratrooper';
-    this.lobbyRig = isCharacterGlbReady(lobbyChar)
-      ? createGlbCharacterModel('Operador', true, false, this.textures.contactShadow, this.lobbyAppearance, 'lobby')
-      : createCharacterModel(
-          'Operador',
-          true,
-          false,
-          this.textures.contactShadow,
-          this.lobbyAppearance,
-          'lobby'
-        );
+    // Se o GLB falhar ao montar (ex.: 2026-12-11, o attach quebrava e o
+    // operador sumia do lobby), volta ao procedural — o operador nunca
+    // some do lobby e o rig não vaza.
+    let glbRig: CharacterRig | null = null;
+    if (isCharacterGlbReady(lobbyChar)) {
+      try {
+        glbRig = createGlbCharacterModel('Operador', true, false, this.textures.contactShadow, this.lobbyAppearance, 'lobby');
+      } catch (err) {
+        console.error('[Apex] Falha ao montar o operador GLB — usando procedural', err);
+        glbRig = null;
+      }
+    }
+    this.lobbyRig =
+      glbRig ??
+      createCharacterModel(
+        'Operador',
+        true,
+        false,
+        this.textures.contactShadow,
+        this.lobbyAppearance,
+        'lobby'
+      );
     const lx = 1.6;
     const lz = 25.5;
     this.lobbyRig.group.position.set(lx, groundHeightAt(lx, lz) + 0.16, lz);
