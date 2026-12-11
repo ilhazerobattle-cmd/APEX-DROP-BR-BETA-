@@ -1,3 +1,47 @@
+ESCADA DE GRÁFICOS OTIMIZADA (11/12/2026)
+=========================================================
+Suba ESTES 3 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 1d410acd284c
+(era 120e9b39dabc). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- ESCADA DO GILBERTO: Leve/Equilibrado feios e rápidos; Alto
+  bonito; Ultra/Realista os mais bonitos — todos otimizados.
+- ULTRA NO MOTO G9: DPR 2,0 -> 1,42 (metade dos pixels), sombra
+  3072 -> 2560 apertada (ainda mais fina que o Alto), sem MSAA no
+  celular fraco, visão 800 m e cor viva mantidas. Continua mais
+  bonito que o Alto (~61% mais pixels + sombra mais fina).
+- AUTO FPS RÁPIDO: resgate em ~1,1 s travando (antes 11 s),
+  janela de 500 ms, corte proporcional, alvo realista por nível,
+  descida de um degrau por vez e recuperação com folga.
+- TODOS OS NÍVEIS: DPR/sombra/culling por perfil do aparelho,
+  Equilibrado sem filtro de cor e sombra 768, Leve DPR 0,46,
+  CPU menor (mixer/loot/árvores em frames alternados).
+
+O QUE FOI TESTADO:
+- Simulação do Auto FPS: Ultra a 10 FPS corta a escala para 64%
+  em 1,1 s e só desce para Alto aos 1,6 s se continuar travando
+  (antes: Equilibrado aos 11 s). A 25 FPS ajusta a escala a
+  partir de 2,6 s sem derrubar o nível.
+- Pixels 800x360 no Moto G9: Leve 61 mil, Equilibrado 133 mil,
+  Alto 361 mil, Realista 517 mil, Ultra 581 mil (antes 1,15 mi).
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor: / 200, /health ok, /version 1d410acd284c, GLBs 200.
+- Precisa do teste no celular: FPS e visual de cada nível no
+  Moto G9, principalmente Ultra sem travar e mais bonito que Alto.
+
+ARQUIVOS PARA SUBIR — 3 DE CÓDIGO + 2 DE TEXTO:
+---------------------------------------------------------
+1. perfTiers.ts — OBRIGATÓRIO (perfis da escada por aparelho)
+2. engine.ts — OBRIGATÓRIO (Auto FPS rápido, sem MSAA no fraco)
+3. LobbyOverlay.tsx — OBRIGATÓRIO (textos do Ultra/Realista)
+4. LEIA-ME.txt — documentação
+5. LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt — esta lista
+
+=========================================================
+
 BUG DOS GRÁFICOS DA PARTIDA (11/12/2026)
 =========================================================
 Suba ESTES 6 arquivos (+ LEIA-ME.txt e esta lista), separados,

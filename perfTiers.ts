@@ -20,7 +20,67 @@ import type { GraphicsQuality } from './protocol';
 
 export type PerfTier = 'leve' | 'medio' | 'alto';
 
-export interface PerfTierSpec {
+/**
+ * Perfil gráfico completo de uma qualidade. Os campos `constrained*`
+ * valem em celular fraco/intermediário (ex.: Moto G9/Adreno 610): o
+ * Ultra continua sendo o topo visual, mas não tenta desenhar como um
+ * PC forte. Em aparelho forte/PC valem os campos sem prefixo.
+ */
+export interface QualityGraphicsSpec {
+  /** DPR de render na partida (aparelho forte/PC). */
+  matchDpr: number;
+  /** DPR de render no lobby (aparelho forte/PC). */
+  lobbyDpr: number;
+  /** DPR de render na partida em celular fraco/intermediário. */
+  constrainedMatchDpr: number;
+  /** DPR de render no lobby em celular fraco/intermediário. */
+  constrainedLobbyDpr: number;
+  /** Resolução do mapa de sombra. 0 = sombras DESLIGADAS. */
+  shadowMapSize: number;
+  constrainedShadowMapSize: number;
+  /** Meio-lado (m) da câmera ortográfica de sombra. Menor = texel mais
+   *  fino e menos objetos no passe de sombra. */
+  shadowExtent: number;
+  constrainedShadowExtent: number;
+  shadowRadius: number;
+  /** Intervalo mínimo entre atualizações do mapa de sombra (ms). */
+  shadowUpdateMs: number;
+  constrainedShadowUpdateMs: number;
+  /** Distância² que o jogador precisa andar para forçar sombra nova. */
+  shadowMoveThresholdSq: number;
+  constrainedShadowMoveThresholdSq: number;
+  /** Multiplicador da quantidade de partículas. */
+  particleScale: number;
+  constrainedParticleScale: number;
+  /** Distância máxima de visão da câmera (far plane, em metros). */
+  farPlane: number;
+  /** Multiplicador da densidade da névoa. */
+  fogDensityMul: number;
+  /** Filtro CSS de saturação. '' = sem filtro (não paga o passe). */
+  saturation: string;
+  anisotropy: number;
+  constrainedAnisotropy: number;
+  /** Distâncias de culling visual (física/colisor continuam ativos). */
+  propCullDistance: number;
+  constrainedPropCullDistance: number;
+  lootCullDistance: number;
+  constrainedLootCullDistance: number;
+  characterCullDistance: number;
+  constrainedCharacterCullDistance: number;
+  treeSwayDistance: number;
+  constrainedTreeSwayDistance: number;
+  /** Piso do dynamicScale (Auto FPS) nesta qualidade. */
+  dynamicScaleFloor: number;
+  /** Alvo realista do Auto FPS. Não adianta mirar 54 FPS num Ultra de
+   *  Moto G9: ele degradaria sem parar. O topo mira fluidez jogável. */
+  targetFps: number;
+  constrainedTargetFps: number;
+  /** Abaixo disso é emergência: a resolução dinâmica cai já na
+   *  primeira janela curta, sem esperar a carência normal. */
+  emergencyFps: number;
+}
+
+export interface PerfTierSpec extends QualityGraphicsSpec {
   tier: PerfTier;
   /** Rótulo mostrado no lobby. */
   label: string;
@@ -28,145 +88,321 @@ export interface PerfTierSpec {
   description: string;
   /** Qualidade do engine correspondente (GraphicsQuality existente). */
   quality: GraphicsQuality;
-  /** Pixel ratio máximo (Leve usa valor fixo baixo; Médio idem). */
-  maxPixelRatio: number;
-  /** Escala de resolução interna (multiplica a resolução de render). */
-  resScale: number;
-  /** Resolução do mapa de sombra. 0 = sombras DESLIGADAS. */
+}
+
+/** Perfil já resolvido para o aparelho atual (sem campos constrained*). */
+export interface ResolvedGraphicsProfile {
+  matchDpr: number;
+  lobbyDpr: number;
   shadowMapSize: number;
-  /** Multiplicador da quantidade de partículas (0.35 = 35% das partículas). */
-  particleScale: number;
-  /** Distância máxima de visão da câmera (far plane, em metros). */
-  farPlane: number;
-  /** Multiplicador da densidade da névoa (Leve usa névoa mais densa para
-   *  esconder o far plane mais curto). */
-  fogDensityMul: number;
-  /** Filtro CSS de saturação (gráfico vívido estilo Free Fire). '' = sem
-   *  filtro (Leve não paga o custo do filtro). */
-  saturation: '' | 'saturate(1.06)' | 'saturate(1.12)' | 'saturate(1.16)';
-  /** Intervalo mínimo entre atualizações do mapa de sombra (ms).
-   *  Infinity = sem sombra, não atualiza. */
+  shadowExtent: number;
+  shadowRadius: number;
   shadowUpdateMs: number;
-  /** Distância (m) além da qual barris/caixas/cones são escondidos.
-   *  Infinity = sem culling (tudo sempre visível). O colisor continua
-   *  ativo — só o desenho some; nada é removido do mapa. */
+  shadowMoveThresholdSq: number;
+  particleScale: number;
+  farPlane: number;
+  fogDensityMul: number;
+  saturation: string;
+  anisotropy: number;
   propCullDistance: number;
-  /** Distância (m) além da qual o loot no chão é escondido (só o desenho;
-   *  pegar loot, minimapa e o aviso "perto" não dependem da visibilidade).
-   *  Loot é pequeno e some na névoa longe mesmo — esconder além de 60 m
-   *  no Leve corta ~200 meshes da cena. Infinity = sem culling. */
   lootCullDistance: number;
-  /** Piso do dynamicScale (auto FPS) neste nível. */
-  dynamicScaleFloor: number;
-  /** Distância (m) além da qual personagens (bots) não são desenhados
-   *  nem animados. Longe assim o personagem tem poucos pixels e some
-   *  na névoa; o servidor continua simulando todos. */
   characterCullDistance: number;
-  /** Distância (m) até onde árvores/palmeiras balançam com o vento
-   *  (recalcular matrizes + reenviar o buffer instanciado todo frame).
-   *  Além disso ficam paradas — o balanço é de ~1,5° e não se vê. */
   treeSwayDistance: number;
+  dynamicScaleFloor: number;
+  targetFps: number;
+  emergencyFps: number;
 }
 
 export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
-  // LEVE — o celular mais fraco que existe tem que rodar liso. Reforço
-  // 2026-12-09 (pedido do Gilberto: "não travar em nenhum celular"):
-  // resolução interna 0,50 (o jogo desenha ~1/4 dos pixels da tela;
-  // a escala dinâmica pode baixar ainda mais sob carga), sem sombras,
-  // sem MSAA, partículas 0,20×, visão 350 m com
-  // névoa 2× (a névoa esconde o corte do far plane), props escondidos
-  // além de 40 m e loot além de 60 m. Bonito fica para o Médio/Alto —
-  // no Leve, rodar liso vem primeiro.
+  // LEVE (baixo) — pedido do Gilberto: pode ficar feio, o importante é
+  // rodar. DPR 0,46, sem sombra, sem filtro de cor, visão curta com
+  // névoa, poucos props/loot/bots desenhados longe. A escala dinâmica
+  // ainda pode baixar o DPR até ~0,30 sob carga.
   leve: {
     tier: 'leve',
     label: 'Leve',
-    description: 'Celular fraco · sem sombras · sem MSAA · máxima fluidez',
+    description: 'Mais feio, máxima fluidez · sem sombras · celular fraco',
     quality: 'low',
-    // DPR inicial 0,50 (1,0 × 0,50) — o mesmo que o piso antigo do
-    // engine já impunha na prática. A diferença: agora a escala
-    // dinâmica PODE descer abaixo disso (piso 0,68 → DPR 0,34) quando
-    // o aparelho está sofrendo. Antes o piso de 0,5 do engine travava
-    // o Leve no mesmo DPR do Equilibrado degradado (≈0,504): trocar
-    // para Leve não mudava nem a nitidez nem o custo de pixel.
-    maxPixelRatio: 1.0,
-    resScale: 0.5,
+    matchDpr: 0.46,
+    lobbyDpr: 0.62,
+    constrainedMatchDpr: 0.46,
+    constrainedLobbyDpr: 0.62,
     shadowMapSize: 0,
-    particleScale: 0.2,
-    farPlane: 350,
-    fogDensityMul: 2.0,
-    saturation: '',
+    constrainedShadowMapSize: 0,
+    shadowExtent: 72,
+    constrainedShadowExtent: 72,
+    shadowRadius: 1,
     shadowUpdateMs: Infinity,
-    propCullDistance: 40,
-    lootCullDistance: 60,
-    dynamicScaleFloor: 0.68,
-    characterCullDistance: 120,
-    treeSwayDistance: 55,
+    constrainedShadowUpdateMs: Infinity,
+    shadowMoveThresholdSq: Infinity,
+    constrainedShadowMoveThresholdSq: Infinity,
+    particleScale: 0.15,
+    constrainedParticleScale: 0.15,
+    farPlane: 320,
+    fogDensityMul: 2.2,
+    saturation: '',
+    anisotropy: 1,
+    constrainedAnisotropy: 1,
+    propCullDistance: 32,
+    constrainedPropCullDistance: 32,
+    lootCullDistance: 48,
+    constrainedLootCullDistance: 48,
+    characterCullDistance: 100,
+    constrainedCharacterCullDistance: 100,
+    treeSwayDistance: 42,
+    constrainedTreeSwayDistance: 42,
+    dynamicScaleFloor: 0.65,
+    targetFps: 54,
+    constrainedTargetFps: 40,
+    emergencyFps: 22,
   },
+  // EQUILIBRADO (médio) — também é nível de desempenho: pode ser menos
+  // bonito que o Alto. No Moto G9: DPR 0,68, sombra pequena 768 PCF
+  // atualizando devagar, sem filtro CSS de saturação (passe de tela
+  // cheia caro no Android) e culling mais cedo. Continua visivelmente
+  // acima do Leve (mais resolução, sombra, visão e objetos).
   medio: {
     tier: 'medio',
     label: 'Equilibrado',
-    description: 'Moto G9 e intermediários · sombras 1024 · vívido',
+    description: 'Rápido no Moto G9 · sombra leve · gráfico simples',
     quality: 'medium',
-    maxPixelRatio: 0.95,
-    resScale: 0.78,
+    matchDpr: 0.74,
+    lobbyDpr: 0.86,
+    constrainedMatchDpr: 0.68,
+    constrainedLobbyDpr: 0.78,
     shadowMapSize: 1024,
-    particleScale: 0.6,
-    farPlane: 600,
-    fogDensityMul: 1.0,
-    saturation: 'saturate(1.06)',
-    shadowUpdateMs: 250,
-    propCullDistance: 60,
-    lootCullDistance: 90,
-    dynamicScaleFloor: 0.68,
-    characterCullDistance: 170,
-    treeSwayDistance: 85,
+    constrainedShadowMapSize: 768,
+    shadowExtent: 80,
+    constrainedShadowExtent: 72,
+    shadowRadius: 1,
+    shadowUpdateMs: 300,
+    constrainedShadowUpdateMs: 350,
+    shadowMoveThresholdSq: 16,
+    constrainedShadowMoveThresholdSq: 25,
+    particleScale: 0.5,
+    constrainedParticleScale: 0.45,
+    farPlane: 560,
+    fogDensityMul: 1.18,
+    saturation: '',
+    anisotropy: 1,
+    constrainedAnisotropy: 1,
+    propCullDistance: 55,
+    constrainedPropCullDistance: 48,
+    lootCullDistance: 80,
+    constrainedLootCullDistance: 72,
+    characterCullDistance: 160,
+    constrainedCharacterCullDistance: 145,
+    treeSwayDistance: 75,
+    constrainedTreeSwayDistance: 65,
+    dynamicScaleFloor: 0.62,
+    targetFps: 54,
+    constrainedTargetFps: 35,
+    emergencyFps: 20,
   },
+  // ALTO (máximo) — bonito e otimizado: DPR alto, sombra 2048
+  // PCFSoft, cores vivas e visão longa. No celular intermediário o
+  // DPR cai para 1,12 e props/loot muito longe somem (são minúsculos
+  // na tela), sem perder o visual do nível.
   alto: {
     tier: 'alto',
     label: 'Alto',
-    description: 'Celular forte / PC · sombras 2048 · vívido',
+    description: 'Bonito · sombras 2048 · cores vivas · otimizado',
     quality: 'high',
-    maxPixelRatio: 1.35,
-    resScale: 0.9,
+    matchDpr: 1.215,
+    lobbyDpr: 1.35,
+    constrainedMatchDpr: 1.12,
+    constrainedLobbyDpr: 1.12,
     shadowMapSize: 2048,
+    constrainedShadowMapSize: 2048,
+    shadowExtent: 80,
+    constrainedShadowExtent: 80,
+    shadowRadius: 1,
+    shadowUpdateMs: 140,
+    constrainedShadowUpdateMs: 160,
+    shadowMoveThresholdSq: 9,
+    constrainedShadowMoveThresholdSq: 12.25,
     particleScale: 0.9,
+    constrainedParticleScale: 0.85,
     farPlane: 650,
     fogDensityMul: 1.0,
     saturation: 'saturate(1.12)',
-    shadowUpdateMs: 130,
-    propCullDistance: Infinity,
-    lootCullDistance: Infinity,
-    dynamicScaleFloor: 0.68,
+    anisotropy: 4,
+    constrainedAnisotropy: 4,
+    propCullDistance: 170,
+    constrainedPropCullDistance: 150,
+    lootCullDistance: 200,
+    constrainedLootCullDistance: 180,
     characterCullDistance: 240,
-    treeSwayDistance: 128,
+    constrainedCharacterCullDistance: 230,
+    treeSwayDistance: 120,
+    constrainedTreeSwayDistance: 110,
+    dynamicScaleFloor: 0.72,
+    targetFps: 54,
+    constrainedTargetFps: 30,
+    emergencyFps: 18,
   },
 };
 
 export const PERF_TIER_ORDER: PerfTier[] = ['leve', 'medio', 'alto'];
 
 /**
- * Ultra (2026-12-11, pedido do Gilberto: "deixa o ultra com gráfico
- * bonito"): NÃO é nível de detecção automática — é escolha manual para
- * aparelho forte/PC. Usa a base de degrade do Alto, mas renderiza acima
- * dele em tudo: DPR cheio até 2,0 (Alto ≈1,22), sombra PCFSoft 3072
- * (Alto 2048; antes o Ultra caía para 1024/1536, PIOR que o Alto),
- * câmera de sombra mais apertada (texel mais fino), visão 800 m com
- * névoa mais leve, partículas 1,25×, saturação 1,16 e anisotropia 8.
- * Leve/Equilibrado/Alto não mudam nada.
+ * Ultra — o topo de nitidez/sombra/cor. Em aparelho forte/PC mantém o
+ * máximo (DPR 2,0, sombra 3072, anisotropia 8). Em celular fraco/
+ * intermediário (Moto G9) usa o perfil constrained: DPR 1,42 (ainda
+ * ~61% mais pixels que o Alto do mesmo aparelho), sombra 2560 numa
+ * câmera mais apertada (texel ~36% mais fino que o Alto), visão 800 m,
+ * saturação 1,16 e partículas acima do Alto — mais bonito que o Alto,
+ * sem os 1,15 milhão de pixels + MSAA que travavam o Adreno 610.
  */
-export const ULTRA_GRAPHICS = {
-  maxPixelRatio: 2.0,
+export const ULTRA_GRAPHICS: QualityGraphicsSpec & {
+  toneMappingExposure: number;
+  environmentIntensity: number;
+} = {
+  matchDpr: 2.0,
+  lobbyDpr: 2.0,
+  constrainedMatchDpr: 1.42,
+  constrainedLobbyDpr: 1.42,
   shadowMapSize: 3072,
+  constrainedShadowMapSize: 2560,
   shadowExtent: 72,
+  constrainedShadowExtent: 64,
+  shadowRadius: 2.2,
   shadowUpdateMs: 80,
+  constrainedShadowUpdateMs: 150,
+  shadowMoveThresholdSq: 4.8,
+  constrainedShadowMoveThresholdSq: 12.25,
   particleScale: 1.25,
+  constrainedParticleScale: 1.1,
   farPlane: 800,
   fogDensityMul: 0.82,
-  saturation: 'saturate(1.16)' as const,
+  saturation: 'saturate(1.16)',
   anisotropy: 8,
+  constrainedAnisotropy: 4,
+  propCullDistance: Infinity,
+  constrainedPropCullDistance: 220,
+  lootCullDistance: Infinity,
+  constrainedLootCullDistance: 260,
+  characterCullDistance: 300,
+  constrainedCharacterCullDistance: 275,
+  treeSwayDistance: 128,
+  constrainedTreeSwayDistance: 110,
+  dynamicScaleFloor: 0.64,
+  targetFps: 54,
+  constrainedTargetFps: 30,
+  emergencyFps: 18,
   toneMappingExposure: 1.1,
   environmentIntensity: 1.18,
 };
+
+/**
+ * Realista — o outro topo: reflexos PBR e oceano espelhado. Também
+ * ganha perfil constrained (DPR 1,34, sombra 2048 apertada, visão
+ * 760 m) para não travar no Moto G9; continua acima do Alto em
+ * resolução, reflexo, cor e alcance.
+ */
+export const REALISTIC_GRAPHICS: QualityGraphicsSpec & {
+  toneMappingExposure: number;
+  environmentIntensity: number;
+} = {
+  matchDpr: 2.0,
+  lobbyDpr: 2.0,
+  constrainedMatchDpr: 1.34,
+  constrainedLobbyDpr: 1.34,
+  shadowMapSize: 2048,
+  constrainedShadowMapSize: 2048,
+  shadowExtent: 80,
+  constrainedShadowExtent: 72,
+  shadowRadius: 2.6,
+  shadowUpdateMs: 130,
+  constrainedShadowUpdateMs: 160,
+  shadowMoveThresholdSq: 4.8,
+  constrainedShadowMoveThresholdSq: 12.25,
+  particleScale: 1.0,
+  constrainedParticleScale: 0.95,
+  farPlane: 760,
+  fogDensityMul: 0.95,
+  saturation: 'saturate(1.14)',
+  anisotropy: 8,
+  constrainedAnisotropy: 4,
+  propCullDistance: Infinity,
+  constrainedPropCullDistance: 220,
+  lootCullDistance: Infinity,
+  constrainedLootCullDistance: 260,
+  characterCullDistance: 300,
+  constrainedCharacterCullDistance: 275,
+  treeSwayDistance: 128,
+  constrainedTreeSwayDistance: 110,
+  dynamicScaleFloor: 0.64,
+  targetFps: 54,
+  constrainedTargetFps: 30,
+  emergencyFps: 18,
+  toneMappingExposure: 1.07,
+  environmentIntensity: 1.25,
+};
+
+/** Resolve o perfil da qualidade para o aparelho atual. */
+export function graphicsProfileFor(
+  quality: GraphicsQuality,
+  constrained: boolean
+): ResolvedGraphicsProfile {
+  const spec: QualityGraphicsSpec =
+    quality === 'ultra'
+      ? ULTRA_GRAPHICS
+      : quality === 'realistic'
+        ? REALISTIC_GRAPHICS
+        : PERF_TIERS[perfTierForQuality(quality)];
+  return {
+    matchDpr: constrained ? spec.constrainedMatchDpr : spec.matchDpr,
+    lobbyDpr: constrained ? spec.constrainedLobbyDpr : spec.lobbyDpr,
+    shadowMapSize: constrained ? spec.constrainedShadowMapSize : spec.shadowMapSize,
+    shadowExtent: constrained ? spec.constrainedShadowExtent : spec.shadowExtent,
+    shadowRadius: spec.shadowRadius,
+    shadowUpdateMs: constrained ? spec.constrainedShadowUpdateMs : spec.shadowUpdateMs,
+    shadowMoveThresholdSq: constrained
+      ? spec.constrainedShadowMoveThresholdSq
+      : spec.shadowMoveThresholdSq,
+    particleScale: constrained ? spec.constrainedParticleScale : spec.particleScale,
+    farPlane: spec.farPlane,
+    fogDensityMul: spec.fogDensityMul,
+    saturation: spec.saturation,
+    anisotropy: constrained ? spec.constrainedAnisotropy : spec.anisotropy,
+    propCullDistance: constrained
+      ? spec.constrainedPropCullDistance
+      : spec.propCullDistance,
+    lootCullDistance: constrained
+      ? spec.constrainedLootCullDistance
+      : spec.lootCullDistance,
+    characterCullDistance: constrained
+      ? spec.constrainedCharacterCullDistance
+      : spec.characterCullDistance,
+    treeSwayDistance: constrained
+      ? spec.constrainedTreeSwayDistance
+      : spec.treeSwayDistance,
+    dynamicScaleFloor: spec.dynamicScaleFloor,
+    targetFps: constrained ? spec.constrainedTargetFps : spec.targetFps,
+    emergencyFps: spec.emergencyFps,
+  };
+}
+
+/** Um degrau abaixo na escada (Ultra/Realista caem para Alto, não
+ *  direto para Equilibrado — era um penhasco visual desnecessário). */
+export function lowerGraphicsQuality(quality: GraphicsQuality): GraphicsQuality {
+  if (quality === 'ultra' || quality === 'realistic') return 'high';
+  if (quality === 'high') return 'medium';
+  return 'low';
+}
+
+/** Um degrau acima em direção à qualidade escolhida (recuperação
+ *  cautelosa depois de um degrade de emergência). */
+export function higherGraphicsQualityToward(
+  current: GraphicsQuality,
+  chosen: GraphicsQuality
+): GraphicsQuality {
+  if (current === chosen) return current;
+  if (current === 'low') return 'medium';
+  if (current === 'medium') return 'high';
+  return chosen;
+}
 
 /**
  * SISTEMA ÚNICO de qualidade (2026-12-11, bug do vídeo do Gilberto):
@@ -190,13 +426,13 @@ export const GRAPHICS_QUALITY_OPTIONS: {
     value: 'ultra',
     label: 'Ultra',
     description:
-      'Gráfico máximo: resolução cheia, sombras 3072, visão longa e cores vivas (aparelho forte / PC)',
+      'Mais bonito: nitidez máxima, sombras finas, visão longa e cores vivas · otimizado p/ celular',
   },
   {
     value: 'realistic',
     label: 'Realista',
     description:
-      'Reflexos PBR e oceano espelhado, sombras soft 2048 (aparelho forte / PC)',
+      'Mais bonito: reflexos PBR, oceano espelhado e sombras soft · otimizado p/ celular',
   },
 ];
 
@@ -272,6 +508,29 @@ export interface PerfTierEnv {
   gpu: string;
   /** Aparelho de toque (celular/tablet). */
   touch: boolean;
+}
+
+/**
+ * Celular fraco/intermediário para fins de perfil gráfico: toque +
+ * GPU fraca/intermediária (Adreno 610 entra aqui), pouca RAM ou GPU
+ * desconhecida com poucos núcleos. Aparelho forte (GPU strong + RAM)
+ * e PC não entram — neles o Ultra continua no máximo.
+ */
+export function isConstrainedGraphicsEnv(env: {
+  gpuClass: GpuClass;
+  touch: boolean;
+  memoryGB: number;
+  cores: number;
+}): boolean {
+  if (!env.touch) return false;
+  if (env.gpuClass === 'strong' && env.memoryGB >= 6) return false;
+  return (
+    env.gpuClass === 'software' ||
+    env.gpuClass === 'weak' ||
+    env.gpuClass === 'mid' ||
+    env.memoryGB <= 4 ||
+    (env.gpuClass === 'unknown' && env.cores <= 8)
+  );
 }
 
 export interface PerfTierDetection {

@@ -591,9 +591,9 @@ export function LobbyOverlay({
         {manualPerfTier === null
           ? `Automático — detectado: ${PERF_TIERS[detectedPerfTier].label}. ${PERF_TIERS[perfTier].description}.`
           : quality === 'ultra'
-            ? 'Manual: Ultra. Gráfico máximo — resolução cheia, sombras 3072, visão longa e cores vivas (aparelho forte / PC). Toque em Auto para voltar à detecção.'
+            ? 'Manual: Ultra. O mais bonito — nitidez máxima, sombras finas, visão longa e cores vivas, otimizado para o aparelho. Toque em Auto para voltar à detecção.'
             : quality === 'realistic'
-              ? 'Manual: Realista. Reflexos PBR e oceano espelhado, sombras soft 2048 (aparelho forte / PC). Toque em Auto para voltar à detecção.'
+              ? 'Manual: Realista. O mais bonito — reflexos PBR, oceano espelhado e sombras soft, otimizado para o aparelho. Toque em Auto para voltar à detecção.'
               : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}{' '}
         A escolha fica salva; o ajuste automático de FPS só atua durante a partida e não muda o nível escolhido.
       </div>

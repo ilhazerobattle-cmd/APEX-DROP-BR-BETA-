@@ -34,10 +34,14 @@ import {
 } from './protocol.ts';
 import type { RankedMatchResult } from './ranked.ts';
 import {
-  PERF_TIERS,
-  ULTRA_GRAPHICS,
-  lowerPerfTier,
+  classifyGpu,
+  graphicsProfileFor,
+  higherGraphicsQualityToward,
+  isConstrainedGraphicsEnv,
+  lowerGraphicsQuality,
   perfTierForQuality,
+  REALISTIC_GRAPHICS,
+  ULTRA_GRAPHICS,
   type PerfTier,
 } from './perfTiers.ts';
 import {
@@ -578,21 +582,22 @@ export class BattleRoyaleEngine {
   // rebuild novo invalida os passos do anterior que ainda não rodaram.
   private mapWorldGen = 0;
   private shadowUpdateMs = 130;
+  private shadowMoveThresholdSq = 4.8;
+  // Celular fraco/intermediário (Moto G9): perfis constrained de
+  // perfTiers.ts e sem MSAA. Aparelho forte/PC mantém o máximo.
+  private constrainedGraphics = false;
   private fogDensityMul = 1.0;
   private currentAnisotropy = 0;
-  // Auto-degrade de nível: janelas seguidas de FPS baixo com o
-  // dynamicScale já no piso. Só desce até degradeFloorTier (um nível
-  // abaixo do nível inicial) — nunca desce sozinho até o Leve.
-  private lowFpsWindows = 0;
-  private degradeFloorTier: PerfTier = 'leve';
-  // Carência do auto-degrade após escolha MANUAL de qualidade: sem
-  // isso, clicar em Ultra na partida aplicava e em ~1 s o degrade
-  // derrubava para Equilibrado (FPS < 20 no Moto G9) — o jogador via
-  // a cena igual em todos os níveis e achava que o seletor não fazia
-  // nada (vídeo 2026-12-11). A escolha manual vale de verdade por
-  // 10 s; depois o Auto FPS pode rebaixar, e o painel mostra o nível
-  // efetivo com honestidade.
+  // Auto FPS: janelas curtas (500 ms) de FPS real. A carência normal
+  // protege a escolha manual por 2,5 s para o jogador VER o nível que
+  // clicou, mas a carência de emergência é curta (600 ms): se estiver
+  // travando de verdade (< emergencyFps), a resolução dinâmica cai já
+  // na primeira janela — nada de 10 s congelado esperando resgate.
   private degradeGraceUntil = 0;
+  private emergencyGraceUntil = 0;
+  private floorLowFpsWindows = 0;
+  private goodFpsWindows = 0;
+  private recoveryWindows = 0;
   private frameCount = 0;
   private lastCullAt = 0;
   private onPerfTierAutoChange?: (tier: PerfTier) => void;
@@ -868,7 +873,6 @@ export class BattleRoyaleEngine {
     this.chosenQuality = this.quality;
     this.chosenTier = perfTierForQuality(this.quality);
     this.perfTier = this.chosenTier;
-    this.degradeFloorTier = lowerPerfTier(this.chosenTier);
 
     this.voiceCall = new VoiceCallManager({
       sendSignal: (targetId, signal) => {
@@ -889,36 +893,49 @@ export class BattleRoyaleEngine {
       },
     });
 
-    // 1. Detect software WebGL strictly from renderer string
-    this.isSoftwareGl = (() => {
+    // 1. Detecta GPU/software e se é celular fraco/intermediário.
+    // O nome do renderer decide o perfil: Adreno 610 (Moto G9) entra
+    // no perfil constrained — Ultra continua o mais bonito, mas com
+    // DPR/sombra/culling dimensionados para a GPU dele.
+    const gpuRenderer = (() => {
       const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return true;
+      if (!gl) return '';
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
+      const gpu = String(gl.getParameter(param) || '');
       gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      return gpu;
     })();
+    this.isSoftwareGl =
+      !gpuRenderer ||
+      /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpuRenderer);
+    this.constrainedGraphics = isConstrainedGraphicsEnv({
+      gpuClass: classifyGpu(gpuRenderer),
+      touch:
+        typeof window !== 'undefined' &&
+        ('ontouchstart' in window || navigator.maxTouchPoints > 0),
+      memoryGB:
+        (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 8,
+      cores: navigator.hardwareConcurrency || 8,
+    });
 
-    // 2. Modern Three.js r160+ PBR Renderer (optimized shadow map updates)
-    // Otimização de gráficos (2026-12-11): MSAA SÓ no Alto/Ultra/
-    // Realista. Antes o Médio também tinha MSAA — no Adreno 610 o
-    // multisampling é um dos custos de fragmento mais caros e numa tela
-    // de 720p quase não se nota. O Moto G9 é Equilibrado e agora roda
-    // sem MSAA. Trocar de nível no lobby não recria o contexto WebGL,
-    // então o AA segue o nível escolhido na abertura do jogo.
+    // 2. Renderer PBR. MSAA só em aparelho forte/PC nos níveis altos:
+    // no Adreno 610 o multisampling (4 amostras por pixel) somado ao
+    // DPR alto era um dos maiores custos do Ultra. No celular fraco o
+    // DPR maior do Ultra compensa a nitidez sem pagar MSAA. O WebGL
+    // não deixa trocar antialias depois da criação do contexto.
     const isHighTier =
       this.quality === 'high' || this.quality === 'ultra' || this.quality === 'realistic';
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && isHighTier,
+      antialias: !this.isSoftwareGl && !this.constrainedGraphics && isHighTier,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     // Saturação estilo Free Fire (cores vivas): o filtro fixo saturate(0.86)
     // do estilo Fortnite deixava o jogo apagado/"chato". A saturação agora é
-    // por qualidade em applyResolutionAndQuality (Realista/Ultra/Alto 1.12,
-    // Médio 1.06, Leve sem filtro para não custar FPS no celular fraco).
+    // por qualidade em applyResolutionAndQuality (Ultra 1.16, Realista 1.14, Alto 1.12;
+    // Equilibrado/Leve sem filtro para não custar FPS no celular fraco).
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     // Sombras: PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF
@@ -993,15 +1010,12 @@ export class BattleRoyaleEngine {
       opacity: 0.9,
     });
 
-    // Anisotropia por nível (otimização de gráficos 2026-12-11): só o
-    // Alto/Ultra/Realista paga aniso 4 nas texturas procedurais; no
-    // Médio/Leve é 1 (menos banda de textura no Adreno fraco).
-    const maxAniso =
-      this.quality === 'ultra' || this.quality === 'realistic'
-        ? Math.min(ULTRA_GRAPHICS.anisotropy, this.renderer.capabilities.getMaxAnisotropy())
-        : this.quality === 'high'
-          ? Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
-          : 1;
+    // Anisotropia do perfil da qualidade/aparelho (perfTiers.ts):
+    // Ultra/Realista forte 8, constrained/Alto 4, Equilibrado/Leve 1.
+    const maxAniso = Math.min(
+      graphicsProfileFor(this.quality, this.constrainedGraphics).anisotropy,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
     this.textures = createProceduralTextures(maxAniso);
     this.currentAnisotropy = maxAniso;
 
@@ -2789,6 +2803,20 @@ export class BattleRoyaleEngine {
     this.gamepadPrevButtons = Array.from({ length: 17 }, (_, i) => pressed(i));
   }
 
+  /** Arma as carências do Auto FPS e zera as janelas de medição.
+   *  Normal: protege a escolha manual por alguns segundos.
+   *  Emergência: bem mais curta — travando feio, resgata rápido. */
+  private armAdaptationGrace(normalMs: number, emergencyMs: number): void {
+    const now = performance.now();
+    this.degradeGraceUntil = now + normalMs;
+    this.emergencyGraceUntil = now + emergencyMs;
+    this.lastOptCheckAt = 0;
+    this.optCheckFrames = 0;
+    this.floorLowFpsWindows = 0;
+    this.goodFpsWindows = 0;
+    this.recoveryWindows = 0;
+  }
+
   public setSettings(
     resolutionId: MsiResolutionId,
     quality: GraphicsQuality,
@@ -2801,26 +2829,23 @@ export class BattleRoyaleEngine {
     this.targetFps = targetFps;
     this.autoOptimize = autoOptimize;
     // `quality` aqui é a ESCOLHA do jogador (seletor do lobby, salva no
-    // navegador pelo App). O piso do auto-degrade é UM nível abaixo da
-    // escolha. A escolha só vira nível efetivo na hora se ela MUDOU ou
-    // se estamos no lobby; um eco de configuração no meio da partida
-    // (trocar FPS/resolução) não desfaz um degrade já aplicado nem
-    // reseta a escala dinâmica.
+    // navegador pelo App). A escolha só vira nível efetivo na hora se
+    // ela MUDOU ou se estamos no lobby; um eco de configuração no meio
+    // da partida (trocar FPS/resolução) não desfaz um degrade já
+    // aplicado nem reseta a escala dinâmica.
     const newTier = perfTierForQuality(quality);
     const choiceChanged =
       quality !== this.chosenQuality || newTier !== this.chosenTier;
     this.chosenQuality = quality;
     this.chosenTier = newTier;
-    this.degradeFloorTier = lowerPerfTier(newTier);
     if (choiceChanged || this.inLobby) {
       this.quality = quality;
       this.perfTier = newTier;
-      this.lowFpsWindows = 0;
       this.dynamicScale = 1.0;
-      this.lastOptCheckAt = 0;
-      this.optCheckFrames = 0;
       if (choiceChanged && !this.inLobby) {
-        this.degradeGraceUntil = performance.now() + 10000;
+        this.armAdaptationGrace(2500, 600);
+      } else {
+        this.armAdaptationGrace(0, 0);
       }
     }
     this.applyResolutionAndQuality();
@@ -2829,38 +2854,29 @@ export class BattleRoyaleEngine {
   /** Escolha MANUAL de qualidade (clique no lobby ou no painel da
    *  partida): aplica na hora como nível efetivo — inclusive quando é
    *  a MESMA qualidade já escolhida mas o Auto FPS tinha rebaixado o
-   *  efetivo (antes, reclicar em Ultra não fazia nada, porque a
-   *  escolha "não mudou"). Ganha 10 s de carência sem degrade. */
+   *  efetivo. Carência normal de 2,5 s para ver o nível clicado, mas
+   *  emergência após 600 ms se estiver travando de verdade. */
   public applyChosenQuality(quality: GraphicsQuality): void {
     this.chosenQuality = quality;
     this.chosenTier = perfTierForQuality(quality);
-    this.degradeFloorTier = lowerPerfTier(this.chosenTier);
     this.quality = quality;
     this.perfTier = this.chosenTier;
     this.dynamicScale = 1.0;
-    this.lowFpsWindows = 0;
-    this.lastOptCheckAt = 0;
-    this.optCheckFrames = 0;
-    this.degradeGraceUntil = performance.now() + 10000;
+    this.armAdaptationGrace(2500, 600);
     this.applyResolutionAndQuality();
     this.pushHud(true);
   }
 
   /** Restaura o nível escolhido pelo jogador (desfaz o auto-degrade da
    *  partida). Chamado ao voltar ao lobby e ao entrar numa partida nova:
-   *  o degrade vale só dentro da partida em que aconteceu. */
+   *  o degrade vale só dentro da partida em que aconteceu. Na entrada
+   *  da partida a carência normal é 3 s (carga inicial derruba o FPS),
+   *  mas a emergência já pode agir após 1 s. */
   private restoreChosenGraphics(): void {
     this.quality = this.chosenQuality;
     this.perfTier = this.chosenTier;
-    this.degradeFloorTier = lowerPerfTier(this.chosenTier);
     this.dynamicScale = 1.0;
-    this.lowFpsWindows = 0;
-    this.lastOptCheckAt = 0;
-    this.optCheckFrames = 0;
-    // 3 s de carência na entrada da partida: o degrade não derruba o
-    // nível escolhido no primeiro segundo (carga de GLBs/world build
-    // derruba o FPS inicial e não representa a partida).
-    this.degradeGraceUntil = performance.now() + 3000;
+    this.armAdaptationGrace(3000, 1000);
     this.applyResolutionAndQuality();
   }
 
@@ -2869,15 +2885,18 @@ export class BattleRoyaleEngine {
     return this.perfTier;
   }
 
-  /** Auto-degrade: baixa só o nível EFETIVO da partida atual. A escolha
-   *  salva (chosenQuality/chosenTier) e o seletor do lobby não mudam. */
-  private applyPerfTier(tier: PerfTier, notify: boolean): void {
-    this.perfTier = tier;
-    this.quality = PERF_TIERS[tier].quality;
-    this.dynamicScale = 1.0;
-    this.lowFpsWindows = 0;
+  /** Troca só a qualidade EFETIVA da partida (degrade/recuperação do
+   *  Auto FPS). A escolha salva e o seletor não mudam. A escala
+   *  dinâmica recomeça em 0,92 para não voltar travando no degrau
+   *  novo; ela sobe sozinha se houver folga. */
+  private applyEffectiveQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    this.perfTier = perfTierForQuality(quality);
+    this.dynamicScale = 0.92;
+    this.armAdaptationGrace(1500, 500);
     this.applyResolutionAndQuality();
-    if (notify) this.onPerfTierAutoChange?.(tier);
+    this.onPerfTierAutoChange?.(this.perfTier);
+    this.pushHud(true);
   }
 
   public applyResolutionAndQuality(): void {
@@ -2887,113 +2906,76 @@ export class BattleRoyaleEngine {
 
     const isRealistic = this.quality === 'realistic';
     const isUltra = this.quality === 'ultra';
-    // Níveis de Desempenho (perfTiers.ts): TODOS os parâmetros de render
-    // vêm da tabela PERF_TIERS — nada de número mágico espalhado aqui.
-    // 'ultra'/'realistic' usam a base do Alto e ganham os extras antigos.
-    const spec = PERF_TIERS[this.perfTier];
+    // Perfil único da qualidade para ESTE aparelho (perfTiers.ts):
+    // escada Leve feio/rápido → Equilibrado simples/rápido → Alto
+    // bonito → Ultra/Realista mais bonitos. Em celular fraco o topo
+    // usa DPR/sombra/culling dimensionados (constrained), sem cair
+    // para o visual do Alto.
+    const profile = graphicsProfileFor(this.quality, this.constrainedGraphics);
     const preset = MSI5_RESOLUTIONS.find((r) => r.id === this.resolutionId);
     let renderW = viewW;
     let renderH = viewH;
-
-    // Lobby nítido (2026-12-11): o lobby é um diorama quase estático com
-    // o operador em close — borrão e serrilhado aparecem muito mais nele
-    // que na partida. No lobby, resScale e escala dinâmica NÃO valem:
-    // desenha no maxPixelRatio cheio do nível (Equilibrado volta aos
-    // 0,95 de antes da otimização; a partida continua em ≈0,74). Ao
-    // entrar na partida (welcome) e ao voltar ao lobby (leaveToLobby)
-    // esta função roda de novo e troca a escala.
-    const qualityResScale =
-      isRealistic || isUltra || this.inLobby ? 1.0 : spec.resScale;
-    const effectiveScale =
-      qualityResScale *
-      (this.autoOptimize && !this.inLobby ? this.dynamicScale : 1.0);
+    const dynamicFactor =
+      this.autoOptimize && !this.inLobby ? this.dynamicScale : 1.0;
 
     if (preset && preset.width > 0 && preset.height > 0 && this.controlScheme === 'emulator') {
-      const scale = this.isSoftwareGl ? 0.5 : effectiveScale;
+      // Preset de emulador: escala proporcional ao DPR do perfil
+      // (Alto forte = 1,0) para o Leve/Equilibrado não desenharem em
+      // Full HD cheio só porque o preset é grande.
+      const profileDpr = this.inLobby ? profile.lobbyDpr : profile.matchDpr;
+      const scale = this.isSoftwareGl
+        ? 0.5
+        : Math.min(1, profileDpr / 1.215) * dynamicFactor;
       renderW = Math.max(320, Math.round(preset.width * scale));
       renderH = Math.max(180, Math.round(preset.height * scale));
-      this.renderer.setPixelRatio(isRealistic ? Math.min(window.devicePixelRatio || 1, 1.5) : 1);
+      this.renderer.setPixelRatio(1);
       this.camera.aspect = preset.width / preset.height;
     } else {
-      // Pixel ratio por nível (otimização de gráficos 2026-12-11): o
-      // resScale da tabela AGORA vale no celular — antes ele só era
-      // usado no modo emulador e o Médio desenhava a 0,95 de DPR, ~40%
-      // mais pixels que o projetado. Agora: Médio 0,95 × 0,78 ≈ 0,74;
-      // Leve 1,0 × 0,50 = 0,50 (escala dinâmica pode baixar a 0,34);
-      // Alto 1,35 × 0,90 ≈ 1,22. Realista/Ultra não usam resScale (1,0).
-      const baseDpr =
-        isRealistic
-          ? Math.min(window.devicePixelRatio || 1, 2.0)
-          : isUltra
-          ? Math.min(window.devicePixelRatio || 1, ULTRA_GRAPHICS.maxPixelRatio)
-          : spec.maxPixelRatio;
-      const resScaleFactor =
-        isRealistic || isUltra || this.inLobby ? 1 : spec.resScale;
-      // Piso 0,34 (era 0,5): o piso antigo travava o Leve em DPR 0,5 —
-      // o mesmo do Equilibrado degradado (≈0,504) — então Leve não
-      // ficava nem mais leve nem visivelmente diferente. Agora o Leve
-      // começa em 0,5 e a escala dinâmica pode descer até 0,34.
-      const dpr = Math.max(
-        0.34,
-        baseDpr *
-          resScaleFactor *
-          (this.autoOptimize && !this.inLobby ? this.dynamicScale : 1.0)
-      );
+      // DPR direto do perfil. No Moto G9 (viewport ~800×360):
+      // Leve 0,46 · Equilibrado 0,68 · Alto 1,12 · Realista 1,34 ·
+      // Ultra 1,42 — cada degrau visivelmente mais nítido e mais
+      // caro que o de baixo. A escala dinâmica multiplica por cima.
+      const baseDpr = this.inLobby ? profile.lobbyDpr : profile.matchDpr;
+      const dpr = Math.max(0.3, baseDpr * dynamicFactor);
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : dpr);
       this.camera.aspect = viewW / viewH;
     }
 
     this.renderer.setSize(renderW, renderH, false);
-    // Saturação estilo Free Fire por nível (o filtro fixo saturate(0.86)
-    // foi removido do construtor): cores vivas no Médio/Alto, nenhum
-    // filtro no Leve (celular fraco não paga o custo do filtro CSS).
-    if (this.isSoftwareGl || this.quality === 'low') {
-      this.renderer.domElement.style.filter = '';
-    } else {
-      // Ultra: cores mais vivas que o Alto (1,16 contra 1,12).
-      this.renderer.domElement.style.filter = isUltra ? ULTRA_GRAPHICS.saturation : spec.saturation;
-    }
-    this.renderer.toneMappingExposure = isUltra ? ULTRA_GRAPHICS.toneMappingExposure : 1.05;
-    // Nível Leve: encurta a distância de visão para desenhar menos mundo
-    // por frame; partículas também caem (tabela PERF_TIERS).
-    // Ultra enxerga mais longe e com névoa mais leve que o Alto
-    // (800 m contra 650 m), com mais partículas (1,25× contra 0,9×) e
-    // sombra atualizando mais vezes por segundo.
-    this.camera.far = isUltra ? ULTRA_GRAPHICS.farPlane : spec.farPlane;
-    this.particleScale = isUltra
-      ? ULTRA_GRAPHICS.particleScale
+    // Saturação por degrau: Leve/Equilibrado sem filtro (não pagam o
+    // passe de tela cheia), Alto 1,12, Realista 1,14, Ultra 1,16.
+    this.renderer.domElement.style.filter = this.isSoftwareGl
+      ? ''
+      : profile.saturation;
+    this.renderer.toneMappingExposure = isUltra
+      ? ULTRA_GRAPHICS.toneMappingExposure
       : isRealistic
-        ? 1.0
-        : spec.particleScale;
-    this.fogDensityMul = isUltra
-      ? ULTRA_GRAPHICS.fogDensityMul
-      : isRealistic
-        ? 1.08
-        : spec.fogDensityMul;
-    this.shadowUpdateMs = isUltra ? ULTRA_GRAPHICS.shadowUpdateMs : spec.shadowUpdateMs;
-    this.propCullDistance = isUltra ? Infinity : spec.propCullDistance;
-    this.lootCullDistance = isUltra ? Infinity : spec.lootCullDistance;
-    this.characterCullDistance =
-      isUltra || isRealistic ? 300 : spec.characterCullDistance;
-    this.treeSwayDistance =
-      isUltra || isRealistic ? 128 : spec.treeSwayDistance;
-    // Sem culling no Alto: restaura na hora qualquer prop escondido.
+        ? REALISTIC_GRAPHICS.toneMappingExposure
+        : 1.05;
+    this.camera.far = profile.farPlane;
+    this.particleScale = profile.particleScale;
+    this.fogDensityMul = profile.fogDensityMul;
+    this.shadowUpdateMs = profile.shadowUpdateMs;
+    this.shadowMoveThresholdSq = profile.shadowMoveThresholdSq;
+    this.propCullDistance = profile.propCullDistance;
+    this.lootCullDistance = profile.lootCullDistance;
+    this.characterCullDistance = profile.characterCullDistance;
+    this.treeSwayDistance = profile.treeSwayDistance;
     if (!Number.isFinite(this.propCullDistance)) this.restoreCulledProps();
     if (!Number.isFinite(this.lootCullDistance)) this.restoreCulledLoot();
     this.camera.updateProjectionMatrix();
 
-    // Realistic ocean & reflection intensity (weather lighting/fog handled smoothly by stepWeatherVisuals)
-    this.scene.environmentIntensity = isRealistic ? 1.25 : isUltra ? ULTRA_GRAPHICS.environmentIntensity : 1.0;
+    this.scene.environmentIntensity = isRealistic
+      ? REALISTIC_GRAPHICS.environmentIntensity
+      : isUltra
+        ? ULTRA_GRAPHICS.environmentIntensity
+        : 1.0;
     if (this.sunLight) {
-      // Sombra do lobby: câmera apertada no diorama (±24 m em vez dos
-      // ±88 m da partida) — o mesmo mapa de 1024 vira texel ~3,7× mais
-      // fino, então a sombra do operador/hangar deixa de ser blocada e
-      // dura mesmo com PCF, e menos objetos entram no passe de sombra
-      // (compensa parte do DPR maior do lobby). Raio maior suaviza a
-      // borda no PCF. Na partida volta ±88 / raio 1,0 (snap anti-flicker
-      // usa esses limites). Sem recompilar material: só projeção.
-      this.sunLight.shadow.radius = isRealistic ? 2.6 : isUltra ? 2.2 : this.inLobby ? 2.4 : 1.0;
-      const shadowExtent = this.inLobby ? 24 : isUltra ? ULTRA_GRAPHICS.shadowExtent : 88;
+      // Lobby: câmera de sombra apertada no diorama (±24 m). Partida:
+      // extensão do perfil — Ultra constrained ±64 m com mapa 2560
+      // (texel mais fino que o Alto) e menos casters por passe.
+      this.sunLight.shadow.radius = this.inLobby ? 2.4 : profile.shadowRadius;
+      const shadowExtent = this.inLobby ? 24 : profile.shadowExtent;
       const shadowCam = this.sunLight.shadow.camera;
       if (shadowCam.right !== shadowExtent) {
         shadowCam.left = -shadowExtent;
@@ -3010,27 +2992,17 @@ export class BattleRoyaleEngine {
     }
 
     if (!this.isSoftwareGl) {
-      // Sombras por nível (tabela PERF_TIERS): Leve OFF, Médio 1024,
-      // Alto 2048. Antes o Médio não tinha sombra nenhuma; agora tem,
-      // mas com atualização limitada (250 ms) para não pesar no Moto G9.
-      const wantShadows =
-        isRealistic || isUltra || spec.shadowMapSize > 0;
+      const wantShadows = profile.shadowMapSize > 0;
       const shadowEnabledChanged = this.renderer.shadowMap.enabled !== wantShadows;
       this.renderer.shadowMap.enabled = wantShadows;
-      // Tipo de sombra por nível (otimização de gráficos 2026-12-11):
-      // PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF (4 taps
-      // vs 9 — bem mais leve por fragmento). Trocar o tipo exige
-      // recompilar os materiais (needsUpdate), então só faz quando o
-      // tipo muda de fato (troca de nível é rara — sem custo por frame).
+      // PCFSoft só no Alto/Ultra/Realista; Equilibrado usa PCF simples
+      // (4 taps vs 9) e Leve não tem sombra. Trocar tipo ou ligar/
+      // desligar exige recompilar materiais, senão o shader continua
+      // pagando amostragem de sombra.
       const wantShadowType =
-        isRealistic || isUltra || this.perfTier === 'alto'
+        this.quality === 'high' || isUltra || isRealistic
           ? THREE.PCFSoftShadowMap
           : THREE.PCFShadowMap;
-      // Ligar/desligar sombra TAMBÉM exige recompilar os materiais:
-      // sem needsUpdate o shader continua amostrando o mapa de sombra
-      // antigo (custo de fragmento mantido e sombra "fantasma" no
-      // Leve). Era o caso Equilibrado→Leve: mesmo tipo PCF, então o
-      // traverse antigo não rodava e o Leve pagava sombra igual.
       if (this.renderer.shadowMap.type !== wantShadowType || shadowEnabledChanged) {
         this.renderer.shadowMap.type = wantShadowType;
         const seenMats = new Set<THREE.Material>();
@@ -3052,14 +3024,7 @@ export class BattleRoyaleEngine {
       }
       if (this.rockMat) this.rockMat.bumpScale = isRealistic ? 0.3 : isUltra ? 0.2 : useBump ? 0.14 : 0;
 
-      // Ultra: sombra 3072 (antes caía para 1024/1536 — pior que os
-      // 2048 do Alto; era o motivo do Ultra não parecer mais bonito).
-      const targetMapSize = isUltra
-        ? ULTRA_GRAPHICS.shadowMapSize
-        : isRealistic
-          ? 2048
-          : spec.shadowMapSize;
-      // Leve tem shadowMapSize 0 (sombras OFF): não redimensiona o mapa.
+      const targetMapSize = profile.shadowMapSize;
       if (targetMapSize > 0 && this.sunLight.shadow.mapSize.width !== targetMapSize) {
         this.sunLight.shadow.mapSize.set(targetMapSize, targetMapSize);
         if (this.sunLight.shadow.map) {
@@ -3069,13 +3034,12 @@ export class BattleRoyaleEngine {
       }
       this.renderer.shadowMap.needsUpdate = true;
     }
-    // Anisotropia acompanha a troca de qualidade (as texturas nascem no
-    // construtor com o nível de abertura): Ultra/Realista 8, Alto 4,
-    // Médio/Leve 1. Só mexe quando o valor muda.
+    // Anisotropia do perfil (Ultra/Realista forte 8, constrained e
+    // Alto 4, Equilibrado/Leve 1). Só mexe quando o valor muda.
     const wantAniso = this.isSoftwareGl
       ? 1
       : Math.min(
-          isUltra || isRealistic ? ULTRA_GRAPHICS.anisotropy : this.quality === 'high' ? 4 : 1,
+          profile.anisotropy,
           this.renderer.capabilities.getMaxAnisotropy()
         );
     if (this.currentAnisotropy !== wantAniso) {
@@ -5665,8 +5629,18 @@ export class BattleRoyaleEngine {
         // Soldado GLB do GitHub: pose própria (clips Idle/Walk/Run + offsets),
         // sem passar pelo código de pose procedural.
         if (rig.glb) {
+          const poseSkipDistance =
+            this.quality === 'low'
+              ? 40
+              : this.quality === 'medium'
+                ? 55
+                : this.constrainedGraphics
+                  ? 60
+                  : 70;
           const skipPose =
-            !isMe && distSqToCam > 70 * 70 && this.frameCount % 2 === 1;
+            !isMe &&
+            distSqToCam > poseSkipDistance * poseSkipDistance &&
+            this.frameCount % 2 === 1;
           this.updateGlbRig(rig, p, isMe, dt, elapsed, now, skipPose);
           continue;
         }
@@ -6277,16 +6251,24 @@ export class BattleRoyaleEngine {
     const bobSpin = elapsed * 1.6;
     const bobLift = 0.36 + Math.sin(elapsed * 2.8) * 0.08;
     const lootCullSq = this.lootCullDistance * this.lootCullDistance;
-    for (const [id, mesh] of this.lootMeshes.entries()) {
-      const dx = mesh.position.x - this.px;
-      const dz = mesh.position.z - this.pz;
-      const inRange = dx * dx + dz * dz < lootCullSq;
-      mesh.visible = inRange;
-      if (!inRange) continue;
-      const bob = this.lootBobs.get(id);
-      if (bob) {
-        bob.rotation.y = bobSpin;
-        bob.position.y = bobLift;
+    // Loot (visibilidade + balanço) em frames alternados no celular
+    // fraco e nos níveis baixos: são ~200 meshes varridos por frame.
+    const lootEveryFrame =
+      !this.constrainedGraphics &&
+      this.quality !== 'low' &&
+      this.quality !== 'medium';
+    if (lootEveryFrame || this.frameCount % 2 === 0) {
+      for (const [id, mesh] of this.lootMeshes.entries()) {
+        const dx = mesh.position.x - this.px;
+        const dz = mesh.position.z - this.pz;
+        const inRange = dx * dx + dz * dz < lootCullSq;
+        mesh.visible = inRange;
+        if (!inRange) continue;
+        const bob = this.lootBobs.get(id);
+        if (bob) {
+          bob.rotation.y = bobSpin;
+          bob.position.y = bobLift;
+        }
       }
     }
 
@@ -6647,7 +6629,7 @@ export class BattleRoyaleEngine {
     // Alto ~8 Hz, Médio 250 ms) para economizar GPU — sombras só são
     // redesenhadas quando o jogador anda ≥ 2,2 m ou passa o intervalo.
     const moveSq = (this.px - this.lastShadowX) ** 2 + (this.pz - this.lastShadowZ) ** 2;
-    if (this.renderer.shadowMap.enabled && (moveSq > 4.8 || now - this.lastShadowAt > this.shadowUpdateMs)) {
+    if (this.renderer.shadowMap.enabled && (moveSq > this.shadowMoveThresholdSq || now - this.lastShadowAt > this.shadowUpdateMs)) {
       this.lastShadowX = this.px;
       this.lastShadowZ = this.pz;
       this.lastShadowAt = now;
@@ -6690,9 +6672,21 @@ export class BattleRoyaleEngine {
     const refZ = this.inLobby ? 25.5 : this.pz;
     const stiffness = 26;
     const damping = 5.4;
+    // Balanço de árvore/palmeira em frames alternados (Leve a cada 3,
+    // celular fraco/Equilibrado a cada 2): recalcular matrizes e
+    // reenviar os buffers instanciados inteiros todo frame é custo
+    // fixo de CPU/GPU. O dt acumulado mantém a física igual.
+    const swayStep =
+      this.quality === 'low'
+        ? 3
+        : this.constrainedGraphics || this.quality === 'medium'
+          ? 2
+          : 1;
+    const doSway = this.frameCount % swayStep === 0;
+    const treeDt = dt * swayStep;
 
     // 1. Canopy Trees (Wind sway + collision spring + vehicle knockdown)
-    if (this.trunkInst && this.crownInst) {
+    if (doSway && this.trunkInst && this.crownInst) {
       let anyTreeUpdated = false;
       const clusterOffsets: [number, number, number, number][] = [
         [0, 4.1, 0, 1.15],
@@ -6723,22 +6717,22 @@ export class BattleRoyaleEngine {
             if (curMag < 0.01) {
               this.canopyTiltX[i] = 0.04;
             }
-            const push = (1.38 - curMag) * 14 * dt;
+            const push = (1.38 - curMag) * 14 * treeDt;
             const norm = Math.hypot(this.canopyTiltX[i], this.canopyTiltZ[i]) || 1;
             this.canopyVelX[i] += (this.canopyTiltX[i] / norm) * push;
             this.canopyVelZ[i] += (this.canopyTiltZ[i] / norm) * push;
           }
-          this.canopyVelX[i] *= Math.max(0, 1 - 4.5 * dt);
-          this.canopyVelZ[i] *= Math.max(0, 1 - 4.5 * dt);
-          this.canopyTiltX[i] += this.canopyVelX[i] * dt;
-          this.canopyTiltZ[i] += this.canopyVelZ[i] * dt;
+          this.canopyVelX[i] *= Math.max(0, 1 - 4.5 * treeDt);
+          this.canopyVelZ[i] *= Math.max(0, 1 - 4.5 * treeDt);
+          this.canopyTiltX[i] += this.canopyVelX[i] * treeDt;
+          this.canopyTiltZ[i] += this.canopyVelZ[i] * treeDt;
         } else {
           const ax = -stiffness * (this.canopyTiltX[i] - windX) - damping * this.canopyVelX[i];
           const az = -stiffness * (this.canopyTiltZ[i] - windZ) - damping * this.canopyVelZ[i];
-          this.canopyVelX[i] += ax * dt;
-          this.canopyVelZ[i] += az * dt;
-          this.canopyTiltX[i] = THREE.MathUtils.clamp(this.canopyTiltX[i] + this.canopyVelX[i] * dt, -0.65, 0.65);
-          this.canopyTiltZ[i] = THREE.MathUtils.clamp(this.canopyTiltZ[i] + this.canopyVelZ[i] * dt, -0.65, 0.65);
+          this.canopyVelX[i] += ax * treeDt;
+          this.canopyVelZ[i] += az * treeDt;
+          this.canopyTiltX[i] = THREE.MathUtils.clamp(this.canopyTiltX[i] + this.canopyVelX[i] * treeDt, -0.65, 0.65);
+          this.canopyTiltZ[i] = THREE.MathUtils.clamp(this.canopyTiltZ[i] + this.canopyVelZ[i] * treeDt, -0.65, 0.65);
         }
 
         const tx = this.canopyTiltX[i];
@@ -6787,7 +6781,7 @@ export class BattleRoyaleEngine {
     }
 
     // 2. Coastal Palm Trees (breeze sway + flexible trunk + fronds)
-    if (this.palmTrunkInst && this.frondInst) {
+    if (doSway && this.palmTrunkInst && this.frondInst) {
       let anyPalmUpdated = false;
       for (let i = 0; i < this.palms.length; i++) {
         const p = this.palms[i];
@@ -6807,22 +6801,22 @@ export class BattleRoyaleEngine {
           const curMag = Math.hypot(this.palmTiltX[i], this.palmTiltZ[i]);
           if (curMag < 1.36) {
             if (curMag < 0.01) this.palmTiltX[i] = 0.05;
-            const push = (1.38 - curMag) * 15 * dt;
+            const push = (1.38 - curMag) * 15 * treeDt;
             const norm = Math.hypot(this.palmTiltX[i], this.palmTiltZ[i]) || 1;
             this.palmVelX[i] += (this.palmTiltX[i] / norm) * push;
             this.palmVelZ[i] += (this.palmTiltZ[i] / norm) * push;
           }
-          this.palmVelX[i] *= Math.max(0, 1 - 4.2 * dt);
-          this.palmVelZ[i] *= Math.max(0, 1 - 4.2 * dt);
-          this.palmTiltX[i] += this.palmVelX[i] * dt;
-          this.palmTiltZ[i] += this.palmVelZ[i] * dt;
+          this.palmVelX[i] *= Math.max(0, 1 - 4.2 * treeDt);
+          this.palmVelZ[i] *= Math.max(0, 1 - 4.2 * treeDt);
+          this.palmTiltX[i] += this.palmVelX[i] * treeDt;
+          this.palmTiltZ[i] += this.palmVelZ[i] * treeDt;
         } else {
           const ax = -22 * (this.palmTiltX[i] - windX) - 4.6 * this.palmVelX[i];
           const az = -22 * (this.palmTiltZ[i] - windZ) - 4.6 * this.palmVelZ[i];
-          this.palmVelX[i] += ax * dt;
-          this.palmVelZ[i] += az * dt;
-          this.palmTiltX[i] = THREE.MathUtils.clamp(this.palmTiltX[i] + this.palmVelX[i] * dt, -0.7, 0.7);
-          this.palmTiltZ[i] = THREE.MathUtils.clamp(this.palmTiltZ[i] + this.palmVelZ[i] * dt, -0.7, 0.7);
+          this.palmVelX[i] += ax * treeDt;
+          this.palmVelZ[i] += az * treeDt;
+          this.palmTiltX[i] = THREE.MathUtils.clamp(this.palmTiltX[i] + this.palmVelX[i] * treeDt, -0.7, 0.7);
+          this.palmTiltZ[i] = THREE.MathUtils.clamp(this.palmTiltZ[i] + this.palmVelZ[i] * treeDt, -0.7, 0.7);
         }
 
         const tx = this.palmTiltX[i];
@@ -7332,58 +7326,117 @@ export class BattleRoyaleEngine {
         this.fpsFrames = 0;
       }
 
-      // Adaptive Auto-Optimization: tunes internal resolution scale to hold smooth FPS on mobile/PC.
-      // Evolução (níveis de desempenho): se o FPS continua baixo mesmo com
-      // o dynamicScale já no piso, o nível DESCE um degrau (Alto → Médio →
-      // Leve), no máximo até degradeFloorTier (um nível abaixo do
-      // escolhido). Nunca sobe de nível sozinho.
-      // Otimização de gráficos (2026-12-11): a janela é medida em TEMPO
-      // REAL (performance.now), não em dt acumulado — o dt é travado em
-      // 0,05 s, então a 5 FPS de verdade a janela de 1,5 s levava 6 s
-      // reais e o degrade demorava ~36 s para cair ao Leve. Agora: janela
-      // de 1 s, passo maior (0,15) e queda de nível já na 1ª janela ruim
-      // com a escala no piso; FPS < 20 cai o nível na hora, sem esperar
-      // a escala descer.
-      // CORREÇÃO (2026-12-11, "clico pra mudar os gráficos e volta pro
-      // normal"): o degrade SÓ roda em partida. Antes rodava também no
-      // lobby — clicar em Alto no Moto G9 derrubava o FPS do lobby, e em
-      // 1–4 s o degrade rebaixava para Equilibrado e o seletor voltava
-      // sozinho. No lobby a janela fica zerada, então a 1ª medição da
-      // partida conta só frames da partida.
-      if (this.inLobby || now < this.degradeGraceUntil) {
-        // Lobby ou carência pós-escolha manual: janela zerada, nenhum
-        // degrade. A 1ª medição depois da carência conta só frames
-        // posteriores a ela.
+      // Auto FPS rápido (2026-12-11, "no ultra fica travando"):
+      // antes havia 10 s de carência sem NENHUM resgate, janela de
+      // 1 s, passos fixos de 0,15 e, com FPS < 20, queda direta do
+      // Ultra para Equilibrado. Agora:
+      //  - janela de 500 ms de relógio;
+      //  - emergência (< emergencyFps) corta a resolução dinâmica já
+      //    após 600 ms da escolha, proporcional ao FPS medido;
+      //  - alvo realista por perfil (Ultra no Moto G9 mira 30 FPS,
+      //    não 54 — mirar 54 fazia degradar sem parar);
+      //  - só desce UM degrau da escada (Ultra→Alto→Equilibrado→Leve)
+      //    se continuar em emergência já no piso da escala;
+      //  - recupera escala (e, com folga longa, o degrau) sozinho.
+      // No lobby nunca degrada (bug antigo do seletor revertendo).
+      if (this.inLobby || !this.autoOptimize || this.isSoftwareGl) {
         this.lastOptCheckAt = 0;
         this.optCheckFrames = 0;
-      } else if (this.autoOptimize && !this.isSoftwareGl) {
+      } else if (now < this.emergencyGraceUntil) {
+        this.lastOptCheckAt = 0;
+        this.optCheckFrames = 0;
+      } else {
         if (this.lastOptCheckAt === 0) this.lastOptCheckAt = now;
         this.optCheckFrames += 1;
-        if (now - this.lastOptCheckAt >= 1000) {
+        if (now - this.lastOptCheckAt >= 500) {
           const windowSec = (now - this.lastOptCheckAt) / 1000;
           const avgFps = this.optCheckFrames / windowSec;
           this.lastOptCheckAt = now;
           this.optCheckFrames = 0;
-          const desiredFloor = Math.min(54, this.targetFps * 0.65);
-          const scaleFloor = PERF_TIERS[this.perfTier].dynamicScaleFloor;
-          const canDropTier = this.perfTier !== this.degradeFloorTier;
-          if (avgFps < desiredFloor && (avgFps < 20 || this.dynamicScale <= scaleFloor) && canDropTier) {
-            // Travando feio: cai o nível direto (e reseta a escala).
-            this.lowFpsWindows = 0;
-            this.applyPerfTier(lowerPerfTier(this.perfTier), true);
-          } else if (avgFps < desiredFloor && this.dynamicScale > scaleFloor) {
-            this.dynamicScale = Math.max(
-              scaleFloor,
-              +(this.dynamicScale - (this.quality === 'low' ? 0.2 : 0.15)).toFixed(2)
-            );
-            this.lowFpsWindows = 0;
-            this.applyResolutionAndQuality();
-          } else if (avgFps > Math.min(110, this.targetFps * 0.9) && this.dynamicScale < 1.0) {
-            this.dynamicScale = Math.min(1.0, +(this.dynamicScale + 0.04).toFixed(2));
-            this.lowFpsWindows = 0;
-            this.applyResolutionAndQuality();
+          const profile = graphicsProfileFor(
+            this.quality,
+            this.constrainedGraphics
+          );
+          const desiredFps = Math.min(
+            profile.targetFps,
+            Math.max(24, this.targetFps * 0.9)
+          );
+          const emergencyFps = Math.min(profile.emergencyFps, desiredFps - 4);
+          const inNormalGrace = now < this.degradeGraceUntil;
+          const isEmergency = avgFps < emergencyFps;
+
+          if (inNormalGrace && !isEmergency) {
+            // Escolha manual ainda "valendo" para o jogador ver o
+            // nível clicado; só emergência interrompe a carência.
+            this.floorLowFpsWindows = 0;
+            this.goodFpsWindows = 0;
+            this.recoveryWindows = 0;
+          } else if (avgFps < desiredFps) {
+            this.goodFpsWindows = 0;
+            this.recoveryWindows = 0;
+            if (this.dynamicScale > profile.dynamicScaleFloor + 0.001) {
+              // Corte proporcional: FPS muito baixo = corte grande já
+              // na primeira janela (ex.: 10 FPS mirando 30 → escala
+              // ×0,62, ~62% menos pixels de uma vez).
+              const ratio = Math.sqrt(Math.max(1, avgFps) / desiredFps);
+              const step = Math.min(
+                0.97,
+                Math.max(isEmergency ? 0.62 : 0.78, ratio)
+              );
+              this.dynamicScale = Math.max(
+                profile.dynamicScaleFloor,
+                +(this.dynamicScale * step).toFixed(2)
+              );
+              this.floorLowFpsWindows = 0;
+              this.applyResolutionAndQuality();
+              this.pushHud(true);
+            } else if (isEmergency && this.quality !== 'low') {
+              // Já no piso e ainda travando: desce um degrau só.
+              this.floorLowFpsWindows += 1;
+              if (avgFps < 12 || this.floorLowFpsWindows >= 2) {
+                this.applyEffectiveQuality(
+                  lowerGraphicsQuality(this.quality)
+                );
+              }
+            } else {
+              this.floorLowFpsWindows = 0;
+            }
           } else {
-            this.lowFpsWindows = 0;
+            this.floorLowFpsWindows = 0;
+            // Recuperação da escala com folga sustentada.
+            if (
+              this.dynamicScale < 1.0 &&
+              avgFps >= desiredFps * 1.08
+            ) {
+              this.goodFpsWindows += 1;
+              if (this.goodFpsWindows >= 3) {
+                this.goodFpsWindows = 0;
+                this.dynamicScale = Math.min(
+                  1.0,
+                  +(this.dynamicScale + 0.04).toFixed(2)
+                );
+                this.applyResolutionAndQuality();
+                this.pushHud(true);
+              }
+            } else {
+              this.goodFpsWindows = 0;
+            }
+            // Recuperação do degrau: só com folga longa e escala cheia,
+            // para não oscilar nem recompilar sombra toda hora.
+            if (
+              this.quality !== this.chosenQuality &&
+              this.dynamicScale >= 0.999 &&
+              avgFps >= Math.max(50, desiredFps + 18)
+            ) {
+              this.recoveryWindows += 1;
+              if (this.recoveryWindows >= 10) {
+                this.applyEffectiveQuality(
+                  higherGraphicsQualityToward(this.quality, this.chosenQuality)
+                );
+              }
+            } else {
+              this.recoveryWindows = 0;
+            }
           }
         }
       }

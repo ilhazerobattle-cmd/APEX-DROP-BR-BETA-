@@ -1,4 +1,39 @@
 ----------------------------------------------------------------
+ESCADA DE GRÁFICOS OTIMIZADA (11/12/2026, pedido do Gilberto)
+----------------------------------------------------------------
+- PEDIDO: baixo/médio podem ficar feios para rodar; normal bonito;
+  máximo mais bonito; Ultra/Realista os mais bonitos — com
+  otimização em TODOS. O Ultra estava travando no Moto G9.
+- CAUSA DO TRAVAMENTO: no Moto G9 o Ultra desenhava DPR 2,0
+  (~1,15 milhão de pixels numa tela 800x360) + MSAA + sombra 3072,
+  e o Auto FPS esperava 10 s de carência antes de qualquer resgate;
+  depois caía direto para Equilibrado. Era travar primeiro, ajudar
+  depois.
+- ESCADA NOVA NO MOTO G9 (DPR inicial -> piso dinâmico):
+  Leve 0,46 -> 0,30, sem sombra/filtro, visão 320 m (feio e rápido);
+  Equilibrado 0,68 -> 0,42, sombra 768 PCF, sem filtro de cor;
+  Alto 1,12 -> 0,81, sombra 2048 PCFSoft, cores vivas;
+  Realista 1,34 -> 0,86, reflexos PBR/oceano, sombra 2048;
+  Ultra 1,42 -> 0,91, sombra 2560 apertada (mais fina que o Alto),
+  visão 800 m, saturação 1,16. Cada degrau é mais bonito que o de
+  baixo e cada degrau para baixo é mais leve. Aparelho forte/PC
+  mantém Ultra/Realista no máximo (DPR 2,0, sombra 3072 no Ultra).
+- SEM MSAA NO CELULAR FRACO/INTERMEDIÁRIO: o multisampling somado
+  ao DPR alto era um dos maiores custos no Adreno 610. O DPR maior
+  do Ultra compensa a nitidez. Aparelho forte/PC mantém MSAA.
+- AUTO FPS RÁPIDO: janela de 500 ms; travando de verdade, a
+  resolução dinâmica cai já ~1,1 s depois da escolha (antes: 11 s),
+  proporcional ao FPS. Alvo realista por nível (Ultra no Moto G9
+  mira 30 FPS). Só desce um degrau por vez (Ultra -> Alto ->
+  Equilibrado -> Leve) se continuar travando já no piso, e recupera
+  escala/degrau sozinho com folga. A escolha salva nunca é apagada;
+  o painel continua mostrando "Em uso agora".
+- CPU: mixer de bot longe em metade dos frames mais cedo, loot e
+  balanço de árvore/palmeira em frames alternados no celular fraco,
+  sombra atualizando menos e com câmera mais apertada no topo.
+- Arquivos alterados: perfTiers.ts, engine.ts, LobbyOverlay.tsx.
+
+----------------------------------------------------------------
 BUG DOS GRÁFICOS DA PARTIDA (11/12/2026, vídeo do Gilberto)
 ----------------------------------------------------------------
 - O QUE ELE VIU: no painel Config & HUD, trocar a Qualidade
