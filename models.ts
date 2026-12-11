@@ -3766,9 +3766,12 @@ export function isAirfieldGlbReady(): boolean {
  * existe, em bucket separado). Se qualquer merge falhar, nada é removido
  * e o GLB original é mantido.
  */
-function mergeStaticGlbByMaterial(root: THREE.Group): void {
+export function mergeStaticGlbByMaterial(root: THREE.Group, preserveShadowFlags = false): void {
   root.updateMatrixWorld(true);
-  const buckets = new Map<string, { material: THREE.Material; geos: THREE.BufferGeometry[] }>();
+  const buckets = new Map<
+    string,
+    { material: THREE.Material; geos: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+  >();
   const mergedFrom: THREE.Mesh[] = [];
   const meshes: THREE.Mesh[] = [];
   root.traverse((o) => {
@@ -3793,10 +3796,25 @@ function mergeStaticGlbByMaterial(root: THREE.Group): void {
     }
     const sig = Object.keys(baked.attributes).sort().join(',') + '|' + (baked.index ? 'idx' : 'noidx');
     const mat = mesh.material as THREE.Material;
-    const key = mat.uuid + '|' + sig;
+    // preserveShadowFlags=true (casas): o mesh juntado herda cast/receive
+    // de cada grupo — partes sem sombra (piso, forro, vidro) não viram
+    // emissoras de sombra. false (padrão, aeroporto GLB): mantém o
+    // comportamento antigo — tudo com sombra (o GLTFLoader cria os meshes
+    // com castShadow=false, então respeitar as flags tiraria as sombras
+    // do aeroporto inteiro).
+    const key =
+      mat.uuid +
+      '|' +
+      sig +
+      (preserveShadowFlags ? `|${mesh.castShadow ? 'c' : ''}${mesh.receiveShadow ? 'r' : ''}` : '');
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { material: mat, geos: [] };
+      bucket = {
+        material: mat,
+        geos: [],
+        castShadow: preserveShadowFlags ? mesh.castShadow : true,
+        receiveShadow: preserveShadowFlags ? mesh.receiveShadow : true,
+      };
       buckets.set(key, bucket);
     }
     bucket.geos.push(baked);
@@ -3805,12 +3823,12 @@ function mergeStaticGlbByMaterial(root: THREE.Group): void {
   if (mergedFrom.length === 0) return;
   const mergedMeshes: THREE.Mesh[] = [];
   try {
-    for (const { material, geos } of buckets.values()) {
+    for (const { material, geos, castShadow, receiveShadow } of buckets.values()) {
       const merged = mergeGeometries(geos, false);
       if (!merged) throw new Error('mergeGeometries devolveu null');
       const mm = new THREE.Mesh(merged, material);
-      mm.castShadow = true;
-      mm.receiveShadow = true;
+      mm.castShadow = castShadow;
+      mm.receiveShadow = receiveShadow;
       mergedMeshes.push(mm);
     }
   } catch (err) {

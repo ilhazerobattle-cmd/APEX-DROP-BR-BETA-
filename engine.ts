@@ -571,7 +571,7 @@ export class BattleRoyaleEngine {
   private lastCullAt = 0;
   private onPerfTierAutoChange?: (tier: PerfTier) => void;
   private lastRenderAt = 0;
-  private optCheckAccum = 0;
+  private lastOptCheckAt = 0;
   private optCheckFrames = 0;
   private pcControls: PcControlsConfig = loadPcControls();
 
@@ -866,14 +866,16 @@ export class BattleRoyaleEngine {
     })();
 
     // 2. Modern Three.js r160+ PBR Renderer (optimized shadow map updates)
-    // Otimização (2026-12-09): MSAA DESLIGADO no nível Leve (celular
-    // fraco) — o multisampling é um dos custos de fragmento mais caros
-    // no Adreno/Mali fraco e o Leve já roda em resolução baixa. Médio e
-    // Alto mantêm o MSAA (o Moto G9 é Equilibrado e continua com ele).
-    // Trocar de nível no lobby não recria o contexto WebGL, então o AA
-    // segue o nível escolhido na abertura do jogo.
+    // Otimização de gráficos (2026-12-11): MSAA SÓ no Alto/Ultra/
+    // Realista. Antes o Médio também tinha MSAA — no Adreno 610 o
+    // multisampling é um dos custos de fragmento mais caros e numa tela
+    // de 720p quase não se nota. O Moto G9 é Equilibrado e agora roda
+    // sem MSAA. Trocar de nível no lobby não recria o contexto WebGL,
+    // então o AA segue o nível escolhido na abertura do jogo.
+    const isHighTier =
+      this.quality === 'high' || this.quality === 'ultra' || this.quality === 'realistic';
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && this.quality !== 'low',
+      antialias: !this.isSoftwareGl && isHighTier,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -884,9 +886,12 @@ export class BattleRoyaleEngine {
     // Médio 1.06, Leve sem filtro para não custar FPS no celular fraco).
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    // Sombras mais suaves e bonitas (PCFSoft) com GPU real; no software GL
-    // mantém o PCF simples (mais leve).
-    this.renderer.shadowMap.type = this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Sombras: PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF
+    // simples (4 taps em vez de 9 — bem mais leve por fragmento; no
+    // software GL mantém o PCF simples). O tipo também é ajustado em
+    // applyResolutionAndQuality quando o nível muda.
+    this.renderer.shadowMap.type =
+      this.isSoftwareGl || !isHighTier ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.domElement.style.width = '100%';
@@ -953,7 +958,13 @@ export class BattleRoyaleEngine {
       opacity: 0.9,
     });
 
-    const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    // Anisotropia por nível (otimização de gráficos 2026-12-11): só o
+    // Alto/Ultra/Realista paga aniso 4 nas texturas procedurais; no
+    // Médio/Leve é 1 (menos banda de textura no Adreno fraco).
+    const maxAniso =
+      this.quality === 'high' || this.quality === 'ultra' || this.quality === 'realistic'
+        ? Math.min(4, this.renderer.capabilities.getMaxAnisotropy())
+        : 1;
     this.textures = createProceduralTextures(maxAniso);
 
     this.skyUniforms = {
@@ -2791,15 +2802,24 @@ export class BattleRoyaleEngine {
       this.renderer.setPixelRatio(isRealistic ? Math.min(window.devicePixelRatio || 1, 1.5) : 1);
       this.camera.aspect = preset.width / preset.height;
     } else {
-      // Pixel ratio máximo por nível: Leve 0.6 fixo, Médio 0.95 fixo,
-      // Alto até 1.35 do DPR do aparelho (Ultra 1.75, Realista 2.0).
+      // Pixel ratio por nível (otimização de gráficos 2026-12-11): o
+      // resScale da tabela AGORA vale no celular — antes ele só era
+      // usado no modo emulador e o Médio desenhava a 0,95 de DPR, ~40%
+      // mais pixels que o projetado. Agora: Médio 0,95 × 0,78 ≈ 0,74;
+      // Leve 0,55 × 0,50 ≈ 0,28 (o piso 0,5 abaixo deixa o Leve em 0,5);
+      // Alto 1,35 × 0,90 ≈ 1,22. Realista/Ultra não usam resScale (1,0).
       const baseDpr =
         isRealistic
           ? Math.min(window.devicePixelRatio || 1, 2.0)
           : this.quality === 'ultra'
           ? Math.min(window.devicePixelRatio || 1, 1.75)
           : spec.maxPixelRatio;
-      const dpr = Math.max(0.5, baseDpr * (this.autoOptimize && !isRealistic ? this.dynamicScale : 1.0));
+      const resScaleFactor =
+        isRealistic || this.quality === 'ultra' ? 1 : spec.resScale;
+      const dpr = Math.max(
+        0.5,
+        baseDpr * resScaleFactor * (this.autoOptimize && !isRealistic ? this.dynamicScale : 1.0)
+      );
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : dpr);
       this.camera.aspect = viewW / viewH;
     }
@@ -2844,6 +2864,27 @@ export class BattleRoyaleEngine {
       const wantShadows =
         isRealistic || this.quality === 'ultra' || spec.shadowMapSize > 0;
       this.renderer.shadowMap.enabled = wantShadows;
+      // Tipo de sombra por nível (otimização de gráficos 2026-12-11):
+      // PCFSoft só no Alto/Ultra/Realista; Médio/Leve usam PCF (4 taps
+      // vs 9 — bem mais leve por fragmento). Trocar o tipo exige
+      // recompilar os materiais (needsUpdate), então só faz quando o
+      // tipo muda de fato (troca de nível é rara — sem custo por frame).
+      const wantShadowType =
+        isRealistic || this.quality === 'ultra' || this.perfTier === 'alto'
+          ? THREE.PCFSoftShadowMap
+          : THREE.PCFShadowMap;
+      if (this.renderer.shadowMap.type !== wantShadowType) {
+        this.renderer.shadowMap.type = wantShadowType;
+        this.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+          if (Array.isArray(mat)) {
+            for (const mm of mat) mm.needsUpdate = true;
+          } else if (mat) {
+            mat.needsUpdate = true;
+          }
+        });
+      }
       const useBump = isRealistic || this.quality === 'high' || this.quality === 'ultra';
       if (this.terrainMat) {
         this.terrainMat.bumpScale = isRealistic ? 0.44 : useBump ? 0.24 : 0;
@@ -5879,13 +5920,16 @@ export class BattleRoyaleEngine {
 
     this.stepTreeAndPropPhysics(dt, elapsed);
 
-    // Loot bob animation + distance culling beyond 95m
+    // Loot bob animation + distance culling (tabela PERF_TIERS — antes
+    // era 95 m fixo, ignorando o nível; agora Leve 60 m, Médio 90 m,
+    // Alto sem corte). Só o desenho some; pegar loot não depende disso.
     const bobSpin = elapsed * 1.6;
     const bobLift = 0.36 + Math.sin(elapsed * 2.8) * 0.08;
+    const lootCullSq = this.lootCullDistance * this.lootCullDistance;
     for (const [id, mesh] of this.lootMeshes.entries()) {
       const dx = mesh.position.x - this.px;
       const dz = mesh.position.z - this.pz;
-      const inRange = dx * dx + dz * dz < 95 * 95;
+      const inRange = dx * dx + dz * dz < lootCullSq;
       mesh.visible = inRange;
       if (!inRange) continue;
       const bob = this.lootBobs.get(id);
@@ -6928,27 +6972,35 @@ export class BattleRoyaleEngine {
       // o dynamicScale já no piso, o nível DESCE um degrau (Alto → Médio →
       // Leve), no máximo até degradeFloorTier (um nível abaixo do inicial),
       // e avisa o App para o lobby refletir. Nunca sobe de nível sozinho.
+      // Otimização de gráficos (2026-12-11): a janela é medida em TEMPO
+      // REAL (performance.now), não em dt acumulado — o dt é travado em
+      // 0,05 s, então a 5 FPS de verdade a janela de 1,5 s levava 6 s
+      // reais e o degrade demorava ~36 s para cair ao Leve. Agora: janela
+      // de 1 s, passo maior (0,15) e queda de nível já na 1ª janela ruim
+      // com a escala no piso; FPS < 20 cai o nível na hora, sem esperar
+      // a escala descer.
       if (this.autoOptimize && !this.isSoftwareGl) {
-        this.optCheckAccum += dt;
+        if (this.lastOptCheckAt === 0) this.lastOptCheckAt = now;
         this.optCheckFrames += 1;
-        if (this.optCheckAccum >= 1.5) {
-          const avgFps = this.optCheckFrames / this.optCheckAccum;
-          this.optCheckAccum = 0;
+        if (now - this.lastOptCheckAt >= 1000) {
+          const windowSec = (now - this.lastOptCheckAt) / 1000;
+          const avgFps = this.optCheckFrames / windowSec;
+          this.lastOptCheckAt = now;
           this.optCheckFrames = 0;
           const desiredFloor = Math.min(54, this.targetFps * 0.65);
           const scaleFloor = PERF_TIERS[this.perfTier].dynamicScaleFloor;
-          if (avgFps < desiredFloor && this.dynamicScale > scaleFloor) {
+          const canDropTier = this.perfTier !== this.degradeFloorTier;
+          if (avgFps < desiredFloor && (avgFps < 20 || this.dynamicScale <= scaleFloor) && canDropTier) {
+            // Travando feio: cai o nível direto (e reseta a escala).
+            this.lowFpsWindows = 0;
+            this.applyPerfTier(lowerPerfTier(this.perfTier), true);
+          } else if (avgFps < desiredFloor && this.dynamicScale > scaleFloor) {
             this.dynamicScale = Math.max(
               scaleFloor,
-              +(this.dynamicScale - (this.quality === 'low' ? 0.12 : 0.08)).toFixed(2)
+              +(this.dynamicScale - (this.quality === 'low' ? 0.2 : 0.15)).toFixed(2)
             );
             this.lowFpsWindows = 0;
             this.applyResolutionAndQuality();
-          } else if (avgFps < desiredFloor && this.perfTier !== this.degradeFloorTier) {
-            this.lowFpsWindows += 1;
-            if (this.lowFpsWindows >= 2) {
-              this.applyPerfTier(lowerPerfTier(this.perfTier), true);
-            }
           } else if (avgFps > Math.min(110, this.targetFps * 0.9) && this.dynamicScale < 1.0) {
             this.dynamicScale = Math.min(1.0, +(this.dynamicScale + 0.04).toFixed(2));
             this.lowFpsWindows = 0;

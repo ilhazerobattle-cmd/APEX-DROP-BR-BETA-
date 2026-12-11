@@ -53,7 +53,7 @@ export interface PerfTierSpec {
   propCullDistance: number;
   /** Distância (m) além da qual o loot no chão é escondido (só o desenho;
    *  pegar loot, minimapa e o aviso "perto" não dependem da visibilidade).
-   *  Loot é pequeno e some na névoa longe mesmo — esconder além de 70 m
+   *  Loot é pequeno e some na névoa longe mesmo — esconder além de 60 m
    *  no Leve corta ~200 meshes da cena. Infinity = sem culling. */
   lootCullDistance: number;
   /** Piso do dynamicScale (auto FPS) neste nível. */
@@ -66,7 +66,7 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
   // resolução interna 0,50 × DPR 0,55 (o jogo desenha ~1/4 dos pixels
   // da tela), sem sombras, sem MSAA, partículas 0,20×, visão 350 m com
   // névoa 2× (a névoa esconde o corte do far plane), props escondidos
-  // além de 45 m e loot além de 70 m. Bonito fica para o Médio/Alto —
+  // além de 40 m e loot além de 60 m. Bonito fica para o Médio/Alto —
   // no Leve, rodar liso vem primeiro.
   leve: {
     tier: 'leve',
@@ -81,8 +81,8 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     fogDensityMul: 2.0,
     saturation: '',
     shadowUpdateMs: Infinity,
-    propCullDistance: 45,
-    lootCullDistance: 70,
+    propCullDistance: 40,
+    lootCullDistance: 60,
     dynamicScaleFloor: 0.45,
   },
   medio: {
@@ -98,8 +98,8 @@ export const PERF_TIERS: Record<PerfTier, PerfTierSpec> = {
     fogDensityMul: 1.0,
     saturation: 'saturate(1.06)',
     shadowUpdateMs: 250,
-    propCullDistance: 90,
-    lootCullDistance: 120,
+    propCullDistance: 60,
+    lootCullDistance: 90,
     dynamicScaleFloor: 0.68,
   },
   alto: {

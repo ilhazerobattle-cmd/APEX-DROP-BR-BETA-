@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { MapId } from './protocol.ts';
 import { groundHeightAt, type HouseDef } from './worldData.ts';
-import { AIRFIELD_GLB_SCALE, cloneAirfieldGlb, loadAirfieldGlb } from './models.ts';
+import { AIRFIELD_GLB_SCALE, cloneAirfieldGlb, loadAirfieldGlb, mergeStaticGlbByMaterial } from './models.ts';
 import type { ProceduralTextureSet } from './textures.ts';
 
 /**
@@ -1182,6 +1182,31 @@ export function createModularBuilding(
     beacon.position.set(0, h.wallHeight + 9.1, 0);
     group.add(beacon);
   }
+
+  // --- 8. Merge estático por material (otimização de gráficos 2026-12-11) ---
+  // Uma casa chegava a ~60-90 meshes (paredes em segmentos, telhado com
+  // caibros, janelas, detalhes) = ~3000 draw calls no mapa. Juntar por
+  // material deixa ~8-14 meshes/casa. As casas são 100% estáticas (nada
+  // anima nem é referenciado por nome; colisores, loot e portas usam os
+  // dados de HouseDef, não os meshes), então o merge é seguro — mesma
+  // técnica já usada no aeroporto (models.ts). O merge assa matrixWorld,
+  // por isso o transform do grupo é zerado durante o merge e restaurado
+  // depois (senão a casa andaria 2× o offset). Se o merge falhar, a casa
+  // fica com os meshes originais (o merge nunca quebra a casa).
+  const savedPos = group.position.clone();
+  const savedQuat = group.quaternion.clone();
+  const savedScale = group.scale.clone();
+  group.position.set(0, 0, 0);
+  group.quaternion.identity();
+  group.scale.set(1, 1, 1);
+  try {
+    mergeStaticGlbByMaterial(group, true);
+  } catch (err) {
+    console.warn('[Apex] merge da casa falhou — mantendo meshes originais', err);
+  }
+  group.position.copy(savedPos);
+  group.quaternion.copy(savedQuat);
+  group.scale.copy(savedScale);
 
   return group;
 }
