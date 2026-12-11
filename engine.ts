@@ -931,7 +931,7 @@ export class BattleRoyaleEngine {
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 290;
     this.sunLight.shadow.bias = -0.00042;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.normalBias = 0.05;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -1035,23 +1035,35 @@ export class BattleRoyaleEngine {
           this.pushHud(true);
         });
     }, 6000);
-    loadVehicleGlbs().then(() => this.upgradeVehiclesToGlb());
+    // Veículos/arma/avião/animações: NÃO entram na rajada inicial junto
+    // com os personagens (2026-12-11, otimização) — esperam 1,2 s para o
+    // lobby abrir liso e o parse dos GLBs não travar tudo de uma vez.
+    // Os upgrades já tratam chegada tardia; as retentativas de 6 s ficam.
+    setTimeout(() => {
+      loadVehicleGlbs().then(() => this.upgradeVehiclesToGlb());
+    }, 1200);
     // Armas de verdade (Quaternius 50-lowpoly-guns, CC0): carregam em
     // segundo plano e trocam o modelo procedural pelo GLB quando prontas.
-    loadWeaponGlbs().then(() => this.refreshAllWeaponModels());
+    setTimeout(() => {
+      loadWeaponGlbs().then(() => this.refreshAllWeaponModels());
+    }, 1200);
     setTimeout(() => {
       loadWeaponGlbs().then(() => this.refreshAllWeaponModels());
     }, 6000);
     // Animações realistas do humano (Mixamo, retarget): carregam em
     // segundo plano e entram nos rigs humanos quando prontas (o lobby
     // e a partida usam o humano só se ele for o escolhido no Operador).
-    loadHumanAnims().then(() => this.pushHud(true));
+    setTimeout(() => {
+      loadHumanAnims().then(() => this.pushHud(true));
+    }, 1200);
     setTimeout(() => {
       if (!isHumanAnimsReady()) loadHumanAnims().then(() => this.pushHud(true));
     }, 6000);
     // Avião de verdade (airplane.glb, "Red Passenger Airliner" do mint.gg, CC0): carrega em
     // segundo plano e troca o avião procedural pelo modelo real quando pronto.
-    loadAirplaneGlb().then(() => this.upgradeAirplaneToGlb());
+    setTimeout(() => {
+      loadAirplaneGlb().then(() => this.upgradeAirplaneToGlb());
+    }, 1200);
     setTimeout(() => {
       if (!isAirplaneGlbReady()) loadAirplaneGlb().then(() => this.upgradeAirplaneToGlb());
     }, 6000);
@@ -2914,23 +2926,31 @@ export class BattleRoyaleEngine {
       if (!old || old.glb) continue;
       // Bots usam Rogue; o jogador usa o personagem escolhido no Operador.
       if (!isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')) continue;
-      this.scene.remove(old.group);
-      disposeCharacterRig(old);
-      const rig = createGlbCharacterModel(
-        p.name,
-        p.id === this.localId,
-        p.isBot,
-        this.textures.contactShadow,
-        p.appearance,
-        'combat',
-        p.clanTag,
-        p.clanColor
-      );
-      this.playerRigs.set(p.id, rig);
-      this.scene.add(rig.group);
-      const glbWeaponId = p.weapons[p.activeSlot]?.weaponId;
-      if (glbWeaponId) {
-        swapCharacterWeapon(rig, glbWeaponId, p.appearance?.weaponFinish ?? rig.currentFinish);
+      // Cria o rig novo ANTES de remover o velho (2026-12-11): se a
+      // montagem falhar, o jogador fica com o procedural em vez de sumir
+      // da partida — era assim que ele ficava invisível quando o attach
+      // quebrava. Um jogador que falhar não aborta os outros.
+      try {
+        const rig = createGlbCharacterModel(
+          p.name,
+          p.id === this.localId,
+          p.isBot,
+          this.textures.contactShadow,
+          p.appearance,
+          'combat',
+          p.clanTag,
+          p.clanColor
+        );
+        this.scene.remove(old.group);
+        disposeCharacterRig(old);
+        this.playerRigs.set(p.id, rig);
+        this.scene.add(rig.group);
+        const glbWeaponId = p.weapons[p.activeSlot]?.weaponId;
+        if (glbWeaponId) {
+          swapCharacterWeapon(rig, glbWeaponId, p.appearance?.weaponFinish ?? rig.currentFinish);
+        }
+      } catch (err) {
+        console.error('[Apex] Falha ao trocar o personagem para GLB — mantendo procedural', err);
       }
     }
   }
@@ -4065,18 +4085,12 @@ export class BattleRoyaleEngine {
       activePlayerIds.add(p.id);
       let rig = this.playerRigs.get(p.id);
       if (!rig) {
-        rig = isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')
-          ? createGlbCharacterModel(
-              p.name,
-              p.id === this.localId,
-              p.isBot,
-              this.textures.contactShadow,
-              p.appearance,
-              'combat',
-              p.clanTag,
-              p.clanColor
-            )
-          : createCharacterModel(
+        // Se o GLB falhar ao montar, cai para o procedural — o jogador
+        // nunca fica sem rig (2026-12-11: sem isso, uma exceção aqui
+        // abortava o sync inteiro e o jogador ficava invisível na partida).
+        if (isCharacterGlbReady(p.appearance?.characterGlb ?? 'rogue')) {
+          try {
+            rig = createGlbCharacterModel(
               p.name,
               p.id === this.localId,
               p.isBot,
@@ -4086,6 +4100,23 @@ export class BattleRoyaleEngine {
               p.clanTag,
               p.clanColor
             );
+          } catch (err) {
+            console.error('[Apex] Falha ao montar o personagem GLB na partida — usando procedural', err);
+            rig = undefined;
+          }
+        }
+        if (!rig) {
+          rig = createCharacterModel(
+            p.name,
+            p.id === this.localId,
+            p.isBot,
+            this.textures.contactShadow,
+            p.appearance,
+            'combat',
+            p.clanTag,
+            p.clanColor
+          );
+        }
         this.playerRigs.set(p.id, rig);
         this.scene.add(rig.group);
       } else if (p.id !== this.localId) {
@@ -6231,6 +6262,29 @@ export class BattleRoyaleEngine {
         this.pz + this.sunDir.z * 125
       );
       this.sunLight.target.position.set(this.px, 0, this.pz);
+      // Snap da sombra ao texel (anti-flicker, 2026-12-11): a câmera de
+      // sombra segue o jogador; sem snap, cada redesenho desloca o mapa
+      // de sombra por uma fração de texel e TODAS as superfícies
+      // sombreadas tremem/piscam ("todas as estruturas piscando" no
+      // Moto G9). O deslocamento é aplicado igual na luz e no alvo, em
+      // múltiplos inteiros do texel no espaço da câmera de sombra.
+      const shadowCam = this.sunLight.shadow.camera;
+      const texelSize = (shadowCam.right - shadowCam.left) / this.sunLight.shadow.mapSize.width;
+      if (texelSize > 0) {
+        const eye = this.sunLight.position;
+        const tgt = this.sunLight.target.position;
+        const toLight = new THREE.Matrix4()
+          .lookAt(eye, tgt, new THREE.Vector3(0, 1, 0))
+          .invert();
+        const lp = tgt.clone().applyMatrix4(toLight);
+        lp.x = Math.round(lp.x / texelSize) * texelSize;
+        lp.y = Math.round(lp.y / texelSize) * texelSize;
+        const snapped = lp.applyMatrix4(toLight.clone().invert());
+        eye.x += snapped.x - tgt.x;
+        eye.y += snapped.y - tgt.y;
+        eye.z += snapped.z - tgt.z;
+        tgt.copy(snapped);
+      }
       this.sunLight.target.updateMatrixWorld();
       this.renderer.shadowMap.needsUpdate = true;
     }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   DEFAULT_APPEARANCE,
   SCOPES,
@@ -3756,6 +3757,70 @@ export function isAirfieldGlbReady(): boolean {
   return airfieldTemplate !== null;
 }
 
+/**
+ * Junta os meshes estáticos de um GLB por material (2026-12-11, otimização):
+ * o aeroporto tinha 379 meshes (~758 draw calls com sombra) — depois do
+ * merge fica 1 mesh por material (≤ ~130). Só vale para geometria estática
+ * sem skinning e sem morph; as matrizes são assadas na geometria e os
+ * atributos normalizados (position/normal/uv; tangent é mantida quando
+ * existe, em bucket separado). Se qualquer merge falhar, nada é removido
+ * e o GLB original é mantido.
+ */
+function mergeStaticGlbByMaterial(root: THREE.Group): void {
+  root.updateMatrixWorld(true);
+  const buckets = new Map<string, { material: THREE.Material; geos: THREE.BufferGeometry[] }>();
+  const mergedFrom: THREE.Mesh[] = [];
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !Array.isArray(m.material)) {
+      meshes.push(m);
+    }
+  });
+  for (const mesh of meshes) {
+    const geo = mesh.geometry as THREE.BufferGeometry;
+    if (!geo.attributes.position || !geo.attributes.normal) continue;
+    if (geo.morphAttributes && Object.keys(geo.morphAttributes).length > 0) continue;
+    const baked = geo.clone();
+    baked.applyMatrix4(mesh.matrixWorld);
+    for (const name of Object.keys(baked.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'tangent') {
+        baked.deleteAttribute(name);
+      }
+    }
+    if (!baked.attributes.uv) {
+      baked.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(baked.attributes.position.count * 2), 2));
+    }
+    const sig = Object.keys(baked.attributes).sort().join(',') + '|' + (baked.index ? 'idx' : 'noidx');
+    const mat = mesh.material as THREE.Material;
+    const key = mat.uuid + '|' + sig;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { material: mat, geos: [] };
+      buckets.set(key, bucket);
+    }
+    bucket.geos.push(baked);
+    mergedFrom.push(mesh);
+  }
+  if (mergedFrom.length === 0) return;
+  const mergedMeshes: THREE.Mesh[] = [];
+  try {
+    for (const { material, geos } of buckets.values()) {
+      const merged = mergeGeometries(geos, false);
+      if (!merged) throw new Error('mergeGeometries devolveu null');
+      const mm = new THREE.Mesh(merged, material);
+      mm.castShadow = true;
+      mm.receiveShadow = true;
+      mergedMeshes.push(mm);
+    }
+  } catch (err) {
+    console.warn('[Apex] merge do aeroporto falhou — mantendo meshes originais', err);
+    return;
+  }
+  for (const mesh of mergedFrom) mesh.removeFromParent();
+  for (const mm of mergedMeshes) root.add(mm);
+}
+
 export function loadAirfieldGlb(): Promise<THREE.Group | null> {
   if (airfieldTemplate) return Promise.resolve(airfieldTemplate);
   if (!airfieldLoadPromise) {
@@ -3763,6 +3828,11 @@ export function loadAirfieldGlb(): Promise<THREE.Group | null> {
       .loadAsync('/military-airfield.glb')
       .then((g) => {
         airfieldTemplate = g.scene;
+        try {
+          mergeStaticGlbByMaterial(airfieldTemplate);
+        } catch (err) {
+          console.warn('[Apex] merge do aeroporto falhou — usando original', err);
+        }
         return airfieldTemplate;
       })
       .catch((err) => {

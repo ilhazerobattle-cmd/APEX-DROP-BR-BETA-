@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint } from './terrain.js';
+import { groundHeightAt, HOUSES, getMapHouses, isLandPoint, nearestLandPoint, resolveCircleWallCollision, isInsideHousePad } from './terrain.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, 'dist');
@@ -456,6 +456,9 @@ class Match {
           const tx = clamp(bSpawn.x + rand(-60, 60), -170, 170);
           const tz = clamp(bSpawn.z + rand(-60, 60), -170, 170);
           if (!isLandPoint(tx, tz, this.mapId)) continue;
+          // Não pousa dentro de casa (2026-12-11): o alvo seria dentro do
+          // telhado e o bot nasceria grudado na parede.
+          if (isInsideHousePad(tx, tz, 2, this.mapId)) continue;
           let pathOk = true;
           for (let s = 1; s <= 5; s++) {
             const px = bSpawn.x + (tx - bSpawn.x) * (s / 6);
@@ -1030,12 +1033,44 @@ class Match {
       if (now < bot.lootPauseUntil && bot.state === 'patrol') {
         bot.vx = 0; bot.vz = 0; bot.sprinting = false; bot.crouching = true;
       } else {
-        const dx = bot.tx - bot.x, dz = bot.tz - bot.z;
+        // Deslize por parede (2026-12-11): quando o bot fica travado numa
+        // parede (alvo do outro lado), ele segue um ponto lateral por até
+        // 2 s para contornar a parede e achar a porta — sem isso ele
+        // ficaria grudado na parede para sempre.
+        let tx = bot.tx, tz = bot.tz;
+        if (bot.slideUntil && now < bot.slideUntil) { tx = bot.slideTx; tz = bot.slideTz; }
+        const dx = tx - bot.x, dz = tz - bot.z;
         const d = Math.hypot(dx, dz);
         if (d > 1.5) {
           const speed = bot.state === 'flee' ? 6.2 : bot.state === 'chase' ? 5.6 : bot.state === 'combat' ? 3.0 : 3.4;
+          const prevX = bot.x, prevZ = bot.z;
           bot.x += (dx / d) * speed * dt;
           bot.z += (dz / d) * speed * dt;
+          // Colisão com paredes (2026-12-11): a MESMA do jogador
+          // (resolveCircleWallCollision) — antes o bot atravessava as
+          // casas porque o servidor nunca aplicava colisão nele.
+          const res = resolveCircleWallCollision(bot.x, bot.z, 0.45, false, this.mapId);
+          bot.x = res.x; bot.z = res.z;
+          // Travado? O que ele andou é bem menos do que queria andar:
+          // marca um ponto de deslize na lateral da parede.
+          const moved = Math.hypot(bot.x - prevX, bot.z - prevZ);
+          const wanted = speed * dt;
+          if (wanted > 0.4 && moved < wanted * 0.3 && (!bot.slideUntil || now >= bot.slideUntil)) {
+            const intX = prevX + (dx / d) * speed * dt;
+            const intZ = prevZ + (dz / d) * speed * dt;
+            const pushX = res.x - intX, pushZ = res.z - intZ;
+            const pushLen = Math.hypot(pushX, pushZ);
+            if (pushLen > 0.01) {
+              // Tangente à parede (perpendicular ao empurrão), para o lado
+              // do alvo, para contornar pela porta ou pela quina.
+              let tanX = -pushZ / pushLen, tanZ = pushX / pushLen;
+              const toTargetX = bot.tx - bot.x, toTargetZ = bot.tz - bot.z;
+              if (tanX * toTargetX + tanZ * toTargetZ < 0) { tanX = -tanX; tanZ = -tanZ; }
+              bot.slideTx = clamp(bot.x + tanX * 10, -170, 170);
+              bot.slideTz = clamp(bot.z + tanZ * 10, -170, 170);
+              bot.slideUntil = now + 2000;
+            }
+          }
           bot.yaw = Math.atan2(-dx, -dz);
           bot.vx = (dx / d) * speed; bot.vz = (dz / d) * speed;
           bot.sprinting = bot.state === 'chase' || bot.state === 'flee';
