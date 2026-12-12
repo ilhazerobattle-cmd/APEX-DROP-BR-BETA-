@@ -102,6 +102,7 @@ import type { LobbyJumpTarget } from './PasseRupturaOverlay.tsx';
 import { ScopeGraphic } from './ScopeOverlay.tsx';
 import type { PcControlsConfig } from './controlsConfig.ts';
 import {
+  GRAPHICS_BUILD_MARK,
   GRAPHICS_QUALITY_OPTIONS,
   PERF_TIERS,
   perfTierForQuality,
@@ -595,7 +596,10 @@ export function LobbyOverlay({
             : quality === 'realistic'
               ? 'Manual: Realista. O mais bonito — reflexos PBR, oceano espelhado e sombras soft, otimizado para o aparelho. Toque em Auto para voltar à detecção.'
               : `Manual: ${PERF_TIERS[perfTier].label}. ${PERF_TIERS[perfTier].description}. Toque em Auto para voltar à detecção.`}{' '}
-        A escolha fica salva; o ajuste automático de FPS só atua durante a partida e não muda o nível escolhido.
+        {manualPerfTier === null
+          ? 'No Auto, o ajuste de FPS pode adaptar o nível na partida.'
+          : 'Escolha manual fica: o jogo nunca baixa o nível que você clicou.'}{' '}
+        <span className="font-mono-hud text-slate-500">build {GRAPHICS_BUILD_MARK}</span>
       </div>
     </div>
   );
@@ -702,7 +706,7 @@ export function LobbyOverlay({
             className="shrink-0 rounded-md border border-cyan-400/50 bg-cyan-500/15 px-2 py-1 font-mono-hud text-[10px] font-black tracking-wide text-cyan-200"
             title="Lobby novo — sistema de sala pesquisado no GitHub (v2)"
           >
-            LOBBY v2 · GitHub
+            LOBBY v2 · {GRAPHICS_BUILD_MARK}
           </span>
           <div className="hidden lg:block min-w-0">
             <p className="mt-0.5 truncate text-xs font-medium text-slate-300">

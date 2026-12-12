@@ -1,4 +1,35 @@
 ----------------------------------------------------------------
+GRÁFICO MANUAL FICA DE VERDADE (11/12/2026, Gilberto, 3ª vez)
+----------------------------------------------------------------
+- PEDIDO: "o gráfico ainda volta pra baixo sozinho" — testado no
+  build ao vivo anterior, a correção de emergência sustentada NÃO
+  segurou no Moto G9 (FPS real em Alto/Ultra ~10-15 sustentado
+  disparava a descida de nível por desenho).
+- CAUSA RAIZ: o engine nem sabia distinguir escolha MANUAL de
+  Auto — tratava os dois igual e o Auto FPS rebaixava qualquer um.
+- AGORA: MANUAL É ABSOLUTO. Nível clicado (Leve/Equilibrado/Alto/
+  Ultra/Realista) nunca desce sozinho, nem em emergência. Só o
+  botão Auto adapta o nível. No manual, no máximo a resolução
+  dinâmica mexe dentro do próprio nível, gentil e com piso alto
+  (0,82 suave / 0,72 emergência) para não parecer queda; sombra,
+  saturação (0,82-0,90) e recursos do nível ficam. "Em uso agora"
+  = nível escolhido (+ % dinâmica se houver).
+- MARCA DE BUILD: "grafico-fica-11-12" no topo do lobby, no
+  seletor de gráfico e no Config da partida — prova no aparelho
+  qual versão está rodando.
+- SIMULAÇÃO (60 s, FPS constante): manual Ultra e Alto a 8/10/12/
+  15 FPS FICAM no nível (escala até 72% em emergência); a 20 FPS
+  escala até 82%; a 25 FPS escala cheia. Auto continua adaptando
+  (Auto Alto a 12 FPS desce p/ Equilibrado ~12 s; Auto Equilibrado
+  a 12 FPS desce p/ Leve ~12 s).
+- TESTADO: build OK; tsc sem erros novos (só pré-existente node);
+  servidor local / 200, /health ok, /version 801b2c3051f8 (era
+  99a312da2c6e); GLBs 200 tamanhos exatos; bundle com a marca e
+  saturate(0.82..0.90).
+- FALTA: teste no celular — ver a marca grafico-fica-11-12,
+  escolher Ultra/Alto, jogar e confirmar que FICA no nível.
+
+----------------------------------------------------------------
 GRÁFICO ESCOLHIDO FICA + SATURAÇÃO VISÍVEL (11/12/2026, Gilberto)
 ----------------------------------------------------------------
 - PEDIDOS: "bugo de novo os gráficos quando eu escolho eles volta

@@ -272,7 +272,12 @@ export default function App() {
       // Nada a fazer.
     }
     setManualPerfTier(null);
-    setQuality(PERF_TIERS[perfInit.detected.tier].quality);
+    const detectedQuality = PERF_TIERS[perfInit.detected.tier].quality;
+    setQuality(detectedQuality);
+    // Entrega o nível detectado ao Auto FPS na hora (antes só mudava o
+    // estado: o engine seguia com a escolha manual antiga até o efeito
+    // de setSettings rodar — e sem saber que tinha voltado ao Auto).
+    engineRef.current?.applyAutoQuality(detectedQuality);
   };
   const [targetFps, setTargetFps] = useState<TargetFps>(240);
   const [autoOptimize, setAutoOptimize] = useState(true);
@@ -751,7 +756,10 @@ export default function App() {
       // Otimização (2026-12-09): qualidade inicial para o engine decidir
       // o MSAA na criação do renderer (Leve = sem MSAA). O useEffect roda
       // uma vez, então é o nível resolvido na abertura que vale aqui.
-      quality
+      quality,
+      // Escolha manual salva trava o nível desde a abertura (manual é
+      // absoluto: Auto FPS nunca desce o nível clicado).
+      manualPerfTier !== null
     );
     engineRef.current = engine;
     engine.setPcControls(pcControls);
@@ -764,8 +772,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setSettings(resolutionId, quality, controlScheme, targetFps, autoOptimize);
-  }, [resolutionId, quality, controlScheme, targetFps, autoOptimize]);
+    engineRef.current?.setSettings(
+      resolutionId,
+      quality,
+      controlScheme,
+      targetFps,
+      autoOptimize,
+      manualPerfTier !== null
+    );
+  }, [resolutionId, quality, controlScheme, targetFps, autoOptimize, manualPerfTier]);
 
   useEffect(() => {
     const effective = previewAppearancePatch

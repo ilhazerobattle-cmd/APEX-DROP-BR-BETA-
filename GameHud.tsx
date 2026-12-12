@@ -88,6 +88,7 @@ import { ScopeOverlay } from './ScopeOverlay.tsx';
 import { VictoryOverlay } from './VictoryOverlay.tsx';
 import type { LastRankedResult } from './ranked.ts';
 import {
+  GRAPHICS_BUILD_MARK,
   GRAPHICS_QUALITY_OPTIONS,
   graphicsQualityLabel,
 } from './perfTiers.ts';
@@ -988,6 +989,11 @@ export function GameHud({
                   ` · resolução dinâmica ${Math.round(hud.graphicsDynamicScale * 100)}%`}
                 {hud.effectiveQuality !== quality &&
                   ` — o Auto FPS baixou de ${graphicsQualityLabel(quality)} nesta partida para segurar o FPS. Toque em ${graphicsQualityLabel(quality)} para reaplicar.`}
+                {hud.effectiveQuality === quality &&
+                  ' — nível escolhido fica, o jogo não baixa sozinho.'}
+                <span className="font-mono-hud text-slate-500">
+                  {' '}· build {GRAPHICS_BUILD_MARK}
+                </span>
               </div>
             </div>
 

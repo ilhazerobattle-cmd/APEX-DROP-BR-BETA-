@@ -39,6 +39,8 @@ import {
   higherGraphicsQualityToward,
   isConstrainedGraphicsEnv,
   lowerGraphicsQuality,
+  MANUAL_DYNAMIC_SCALE_HARD_FLOOR,
+  MANUAL_DYNAMIC_SCALE_SOFT_FLOOR,
   perfTierForQuality,
   REALISTIC_GRAPHICS,
   ULTRA_GRAPHICS,
@@ -578,6 +580,13 @@ export class BattleRoyaleEngine {
   // rodava também no lobby e o App sincronizava o seletor para baixo).
   private chosenQuality: GraphicsQuality = 'medium';
   private chosenTier: PerfTier = 'medio';
+  // Modo MANUAL (jogador clicou num nível): escolha ABSOLUTA — o Auto
+  // FPS nunca desce de nível, nem em emergência sustentada (pedido
+  // repetido 3x; a correção anterior ainda descia a ~10-15 FPS
+  // sustentados no Moto G9). Só o modo Auto adapta o nível. Sem este
+  // flag o engine nem sabia distinguir manual de Auto: tratava os dois
+  // igual e rebaixava a escolha dele.
+  private manualQuality = false;
   private propCullDistance = Infinity;
   private lootCullDistance = Infinity;
   private characterCullDistance = 170;
@@ -869,7 +878,10 @@ export class BattleRoyaleEngine {
     // resolvido no lobby) — o MSAA é decidido AQUI, na criação do
     // renderer, porque o WebGL não deixa trocar antialias depois. O
     // App passa a qualidade inicial; sem ela, cai no 'medium' de antes.
-    initialQuality?: GraphicsQuality
+    initialQuality?: GraphicsQuality,
+    // true = qualidade inicial veio de escolha manual salva (localStorage):
+    // trava o nível desde a abertura, sem janela para o Auto FPS descer.
+    initialManualQuality = false
   ) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
@@ -879,6 +891,7 @@ export class BattleRoyaleEngine {
     this.onRankedResult = onRankedResult;
     this.onPerfTierAutoChange = onPerfTierAutoChange;
     if (initialQuality) this.quality = initialQuality;
+    this.manualQuality = initialManualQuality;
     this.chosenQuality = this.quality;
     this.chosenTier = perfTierForQuality(this.quality);
     this.perfTier = this.chosenTier;
@@ -2831,7 +2844,8 @@ export class BattleRoyaleEngine {
     quality: GraphicsQuality,
     controlScheme: ControlScheme,
     targetFps: TargetFps = 240,
-    autoOptimize = true
+    autoOptimize = true,
+    manualQuality?: boolean
   ): void {
     this.resolutionId = resolutionId;
     this.controlScheme = controlScheme;
@@ -2845,13 +2859,20 @@ export class BattleRoyaleEngine {
     const newTier = perfTierForQuality(quality);
     const choiceChanged =
       quality !== this.chosenQuality || newTier !== this.chosenTier;
+    const nextManualQuality = manualQuality ?? this.manualQuality;
+    const modeChanged = nextManualQuality !== this.manualQuality;
+    this.manualQuality = nextManualQuality;
     this.chosenQuality = quality;
     this.chosenTier = newTier;
-    if (choiceChanged || this.inLobby) {
+    if (choiceChanged || modeChanged || this.inLobby) {
+      // Troca de modo (manual<->Auto) também reaplica: entrar no manual
+      // trava o efetivo no escolhido na hora; voltar ao Auto entrega o
+      // nível detectado ao Auto FPS. Eco de configuração sem mudança
+      // de escolha/modo no meio da partida não mexe no efetivo.
       this.quality = quality;
       this.perfTier = newTier;
       this.dynamicScale = 1.0;
-      if (choiceChanged && !this.inLobby) {
+      if ((choiceChanged || modeChanged) && !this.inLobby) {
         this.armAdaptationGrace(2500, 600);
       } else {
         this.armAdaptationGrace(0, 0);
@@ -2866,6 +2887,22 @@ export class BattleRoyaleEngine {
    *  efetivo. Carência normal de 2,5 s para ver o nível clicado, mas
    *  emergência após 600 ms se estiver travando de verdade. */
   public applyChosenQuality(quality: GraphicsQuality): void {
+    this.manualQuality = true;
+    this.lastTierDropAt = 0;
+    this.chosenQuality = quality;
+    this.chosenTier = perfTierForQuality(quality);
+    this.quality = quality;
+    this.perfTier = this.chosenTier;
+    this.dynamicScale = 1.0;
+    this.armAdaptationGrace(2500, 600);
+    this.applyResolutionAndQuality();
+    this.pushHud(true);
+  }
+
+  /** Volta ao modo Auto (botão Auto do lobby): entrega o nível
+   *  detectado ao Auto FPS, que aí sim pode adaptar o nível. */
+  public applyAutoQuality(quality: GraphicsQuality): void {
+    this.manualQuality = false;
     this.lastTierDropAt = 0;
     this.chosenQuality = quality;
     this.chosenTier = perfTierForQuality(quality);
@@ -2901,6 +2938,11 @@ export class BattleRoyaleEngine {
    *  dinâmica recomeça em 0,92 para não voltar travando no degrau
    *  novo; ela sobe sozinha se houver folga. */
   private applyEffectiveQuality(quality: GraphicsQuality): void {
+    // TRAVA DO MANUAL: nenhuma descida/recuperação automática de nível
+    // passa daqui em modo manual — nem emergência, nunca. Só o Auto
+    // adapta nível. (Defesa em profundidade: o loop do Auto FPS também
+    // nem tenta descer no manual.)
+    if (this.manualQuality) return;
     this.quality = quality;
     this.perfTier = perfTierForQuality(quality);
     this.dynamicScale = 0.92;
@@ -2911,6 +2953,13 @@ export class BattleRoyaleEngine {
   }
 
   public applyResolutionAndQuality(): void {
+    // Invariante do manual: efetivo == escolhido, sempre. Se algum
+    // caminho futuro tentar divergir, o perfil aplicado (sombra,
+    // saturação, culling, DPR) continua sendo o do nível clicado.
+    if (this.manualQuality && this.quality !== this.chosenQuality) {
+      this.quality = this.chosenQuality;
+      this.perfTier = this.chosenTier;
+    }
     const rect = this.container.getBoundingClientRect();
     const viewW = Math.max(320, Math.floor(rect.width || window.innerWidth));
     const viewH = Math.max(240, Math.floor(rect.height || window.innerHeight));
@@ -7354,9 +7403,14 @@ export class BattleRoyaleEngine {
       //      nada — Ultra a 25 FPS fica em escala cheia;
       //    - fora de emergência, a escala só desce devagar e até
       //      um piso suave de 0,75 (adapta DENTRO do nível escolhido);
-      //    - descer de degrau exige emergência REAL sustentada já
-      //      no piso duro: < 14 FPS por 10 s (ou < 9 FPS por 3 s),
-      //      com cooldown de 25 s entre descidas — nunca despenca;
+      //    - MANUAL É ABSOLUTO (3ª iteração, 21:18: "ainda volta pra
+      //      baixo sozinho"): no manual NUNCA desce de nível — o FPS
+      //      real dele em Alto/Ultra é ~10-15 sustentado, então a
+      //      "emergência sustentada" da correção anterior disparava
+      //      por desenho. Só o modo Auto desce de degrau (emergência
+      //      sustentada no piso + cooldown de 25 s);
+      //    - no manual a resolução dinâmica é gentil e com piso alto
+      //      (0,82 suave / 0,72 emergência) para não ler como queda;
       //    - recuperação do degrau alcançável no Moto G9 (antes
       //      exigia 50 FPS: uma vez embaixo, nunca voltava).
       // No lobby nunca degrada (bug antigo do seletor revertendo).
@@ -7422,18 +7476,29 @@ export class BattleRoyaleEngine {
             // Piso suave fora de emergência: adapta dentro do nível
             // escolhido sem borrar demais; o piso duro do perfil só
             // vale travando de verdade.
-            const effectiveFloor = isEmergency
-              ? profile.dynamicScaleFloor
-              : Math.max(profile.dynamicScaleFloor, 0.75);
+            const effectiveFloor = this.manualQuality
+              ? isEmergency
+                ? MANUAL_DYNAMIC_SCALE_HARD_FLOOR
+                : MANUAL_DYNAMIC_SCALE_SOFT_FLOOR
+              : isEmergency
+                ? profile.dynamicScaleFloor
+                : Math.max(profile.dynamicScaleFloor, 0.75);
             if (this.dynamicScale > effectiveFloor + 0.001) {
               // Corte proporcional: emergência = corte grande já na
               // primeira janela (10 FPS mirando 30 → escala ×0,62);
               // fora de emergência, corte gentil (mín. ×0,88/janela).
               const ratio = Math.sqrt(Math.max(1, avgFps) / desiredFps);
-              const step = Math.min(
-                0.97,
-                Math.max(isEmergency ? 0.62 : 0.88, ratio)
-              );
+              // Manual: passos gentis (emergência x0,85/janela chega ao
+              // piso 0,72 em ~1 s — resgata sem congelar e sem borrar
+              // de uma vez; fora de emergência x0,95). Auto: como antes.
+              const minStep = this.manualQuality
+                ? isEmergency
+                  ? 0.85
+                  : 0.95
+                : isEmergency
+                  ? 0.62
+                  : 0.88;
+              const step = Math.min(0.97, Math.max(minStep, ratio));
               this.dynamicScale = Math.max(
                 effectiveFloor,
                 +(this.dynamicScale * step).toFixed(2)
@@ -7441,7 +7506,7 @@ export class BattleRoyaleEngine {
               this.floorLowFpsWindows = 0;
               this.applyResolutionAndQuality();
               this.pushHud(true);
-            } else if (this.quality !== 'low') {
+            } else if (!this.manualQuality && this.quality !== 'low') {
               // No piso duro e AINDA em emergência real sustentada:
               // só então desce UM degrau — < 14 FPS por 10 s
               // seguidos (20 janelas) ou < 9 FPS por 3 s (6 janelas),
@@ -7494,6 +7559,7 @@ export class BattleRoyaleEngine {
             // 50 FPS — inalcançável no Moto G9, então uma descida
             // era para a partida inteira ("volta pra baixo" e fica).
             if (
+              !this.manualQuality &&
               this.quality !== this.chosenQuality &&
               this.dynamicScale >= 0.9 &&
               avgFps >= desiredFps + 8 &&

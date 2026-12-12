@@ -10,15 +10,25 @@
 //                 rodar liso; é o nível detectado para o celular do Gilberto
 //   Alto        → celular forte / PC (tudo no máximo, sombras 2K)
 //
-// A escolha MANUAL do jogador (localStorage) sempre prevalece sobre a
-// detecção automática. O auto-degrade em partida só desce, no máximo, UM
-// nível abaixo do nível inicial — nunca desce até o Leve sozinho se o
-// jogador escolheu Alto, por exemplo.
+// A escolha MANUAL do jogador (localStorage) é ABSOLUTA: o nível que ele
+// clica nunca desce sozinho, nem em emergência. Só o modo Auto pode
+// adaptar o nível; no manual, no máximo a resolução dinâmica mexe um
+// pouco dentro do próprio nível (piso alto, sem borrar a tela).
 // ============================================================================
 
 import type { GraphicsQuality } from './protocol';
 
 export type PerfTier = 'leve' | 'medio' | 'alto';
+
+/** Marca discreta deste build (lobby + Config da partida): prova no
+ *  aparelho do Gilberto qual versão está rodando de verdade. */
+export const GRAPHICS_BUILD_MARK = 'grafico-fica-11-12';
+
+/** Resolução dinâmica no modo MANUAL: piso alto para não parecer que
+ *  o gráfico "voltou pra baixo" (borrado). Emergência pode ir ao piso
+ *  duro; fora dela, só até o piso suave, em passos gentis. */
+export const MANUAL_DYNAMIC_SCALE_SOFT_FLOOR = 0.82;
+export const MANUAL_DYNAMIC_SCALE_HARD_FLOOR = 0.72;
 
 /**
  * Perfil gráfico completo de uma qualidade. Os campos `constrained*`

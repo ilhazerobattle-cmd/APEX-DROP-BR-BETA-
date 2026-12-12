@@ -1,3 +1,38 @@
+GRÁFICO MANUAL FICA DE VERDADE (11/12/2026)
+=========================================================
+Suba ESTES 5 arquivos (+ LEIA-ME.txt e esta lista), separados,
+um por um, por cima do que já está no GitHub, e só depois faça
+UM Manual Deploy no Render. /version novo: 801b2c3051f8
+(era 99a312da2c6e). Zip completo: apex-drop-br-plano.zip —
+89 arquivos. Nenhum binário novo.
+
+O QUE MUDA:
+- MANUAL É ABSOLUTO: o nível de gráfico clicado nunca desce
+  sozinho, nem em emergência (antes descia a ~10-15 FPS
+  sustentado no Moto G9). Só o botão Auto adapta o nível.
+  No manual, só a resolução dinâmica mexe um pouco dentro do
+  nível (piso 0,82/0,72), sem trocar sombra/saturação/recursos.
+- MARCA DE BUILD "grafico-fica-11-12" no lobby e no Config da
+  partida, para provar no aparelho qual versão está rodando.
+- Saturação baixa (0,82-0,90) e escada de qualidade intactas.
+
+O QUE FOI TESTADO:
+- Build OK; tsc sem erros novos (só o pré-existente de node).
+- Servidor local: / 200, /health ok, /version 801b2c3051f8,
+  GLBs 200 com tamanhos exatos.
+- Simulação 60 s: manual Ultra/Alto a 8-15 FPS fica no nível;
+  Auto continua adaptando. Bundle com a marca do build.
+
+ARQUIVOS DESTE PACOTE (7):
+- perfTiers.ts
+- engine.ts
+- App.tsx
+- GameHud.tsx
+- LobbyOverlay.tsx
+- LEIA-ME.txt
+- LISTA-COMPLETA-PARA-SUBIR-NO-GITHUB.txt
+
+=========================================================
 GRÁFICO ESCOLHIDO FICA + SATURAÇÃO VISÍVEL (11/12/2026)
 =========================================================
 Suba ESTES 2 arquivos (+ LEIA-ME.txt e esta lista), separados,
